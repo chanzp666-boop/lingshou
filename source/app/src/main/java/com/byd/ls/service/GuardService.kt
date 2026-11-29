@@ -33,7 +33,7 @@ class GuardService : Service() {
     private var mainConn: MainConnection? = null
     @Volatile private var polling = false
 
-    /** 每 60s 点检一次：无障碍名单被 ROM 回写/服务脱绑时自动补回，顺手看仪表卡片还在不在 */
+    /** 每 20s 点检一次：无障碍名单被 ROM 回写/服务脱绑时自动补回 */
     private val healTask = object : Runnable {
         override fun run() {
             runCatching { A11yHealer.healAsync(applicationContext, "guard-60s") }
@@ -42,7 +42,7 @@ class GuardService : Service() {
     }
 
     /**
-     * 1.4.142：卡片单独提速巡检（20s -> 6s）。
+     * 1.4.142：卡片单独提速巡检（20s -> 3s）。
      *
      * 原来卡片跟着 [healTask] 每 20 秒才看一次，加上心跳 25 秒过期、两次复核各 5.5 秒，
      * 仪表从「其他信息」切回全屏导航后卡片最坏要等 50 秒才回来 —— 现场就是「卡片不启动」。
@@ -51,7 +51,7 @@ class GuardService : Service() {
      */
     private val cardTask = object : Runnable {
         override fun run() {
-            runCatching { ClusterCardKeeper.heal(applicationContext, "guard-6s") }
+            runCatching { ClusterCardKeeper.heal(applicationContext, "guard-3s") }
             handler.postDelayed(this, CARD_INTERVAL_MS)
         }
     }

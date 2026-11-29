@@ -24,6 +24,7 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -34,7 +35,6 @@ import android.view.WindowManager;
 
 public class CardActivity extends Activity {
 
-    private static boolean probed = false;
     private static boolean askedAdb = false;
 
     /** v4.0：自建 ADB 连接，不再走 Shizuku。连上后自动补授权 + 拉起 d_service。 */
@@ -115,6 +115,7 @@ public class CardActivity extends Activity {
             applyFeatureState(this);
             com.byd.ls.shell.FidDirect.stop();
             com.byd.ls.shell.BydDirect.unregisterStatisticListener();
+            com.byd.ls.shell.BydDirect.unregisterAdasListener();
             finish();
             return;
         }
@@ -285,6 +286,7 @@ public class CardActivity extends Activity {
             applyFeatureState(this);
             com.byd.ls.shell.FidDirect.stop();
             com.byd.ls.shell.BydDirect.unregisterStatisticListener();
+            com.byd.ls.shell.BydDirect.unregisterAdasListener();
             finish();
             return;
         }
@@ -359,10 +361,8 @@ public class CardActivity extends Activity {
             staticSrc.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC));
         }
         private final RectF r = new RectF();
-        private final Path path = new Path();
         private final Typeface thin = Typeface.create("sans-serif-thin", Typeface.NORMAL);
         private final Typeface tfRegular = Typeface.create("sans-serif", Typeface.NORMAL);
-        private final Typeface tfThin = Typeface.create("sans-serif-thin", Typeface.NORMAL);
         private final Typeface tfLight = Typeface.create("sans-serif-light", Typeface.NORMAL);
         private final Typeface tfMed = Typeface.create("sans-serif-medium", Typeface.NORMAL);
         private final Typeface tfBold = Typeface.create("sans-serif-black", Typeface.NORMAL);
@@ -483,13 +483,8 @@ public class CardActivity extends Activity {
         private static final float BIG_LYRIC_TEXT_DY = 40f;
         /** 大窗歌词块左边界（封面右缘 272，留 24px 呼吸位）。 */
         private static final float BIG_LYRIC_X = 264f;
-        /** 大窗歌词块的文字宽度：进度条比它宽 10px，两边各留 5px。 */
+        /** 大窗歌词块的文字宽度。 */
         private static final float LYRIC_MAX_W = 316f;
-        /** 大窗进度条宽度（比歌词宽 10px）。 */
-        private static final float PROG_W = LYRIC_MAX_W + 10f;
-        /** 进度条粗细。 */
-        private static final float PROG_H = 6f;
-
         private float artY() {
             if (bigMusic()) {
                 // 封面对齐歌词块中间：歌词块高 = 6 行，封面在其中垂直居中
@@ -499,14 +494,6 @@ public class CardActivity extends Activity {
             // 导航模式固定用大导航卡片的小窗位置，不再识别/切换大小导航卡片
             return SMALL_Y_BIG_CARD + mOffY();
         }
-        private float titleSizePx() { return ClusterStyle.size("title"); }
-        private float artistSizePx() { return ClusterStyle.size("artist"); }
-        // 大窗：QQ 音乐式卡片，碟在左、曲名作者垂直居中于碟；小窗：堆在封面正上方
-        private float titleX() { return bigMusic() ? (artX() + artSize() + 22f) : artX(); }
-        private float titleY() { return bigMusic() ? (artY() + artSize() / 2f - 4f) : artY() - 26f; }
-        // 歌手与曲名的间距：曲名基线 + 曲名字号 × 0.55 + 24（34 → 24，收 10px）
-        private float artistY() { return bigMusic()
-                ? (titleY() + titleSizePx() * 0.55f + 24f) : artY() - 8f; }
         // 歌词横向：封面右侧（不盖住封面）
         private float lyricX() { return (bigMusic() ? BIG_LYRIC_X : (artX() + artSize() + 8f)) + mOffX(); }
 
@@ -562,14 +549,12 @@ public class CardActivity extends Activity {
             return artY() + ClusterStyle.size("lcur") - 1f;
         }
 
-        /* 大窗背后的半透明卡片，让文字从地图上“浮”起来 */
-        private static final float CARD_L = 158f, CARD_T = 162f, CARD_R = 700f, CARD_B = 470f;
-
         /* 油耗：一行居中，放在顶栏（P 档/车速/时间）下面 */
         private static final float FUEL_LINE_Y = 176f;   // 1.4.163 基准（含旧 -12px 调整）
         private static final float FUEL_LINE_CX = 960f;  // 屏幕水平中心
 
         private Bitmap staticCache;
+        private final Rect clipRect = new Rect();
         private String cacheKey = "";
         private long lastKeyAt = 0L;
         /** 歌词是否处于动画中（滚动/淡入），供 tick 决定帧率。 */
@@ -581,7 +566,6 @@ public class CardActivity extends Activity {
         /* 歌词排版缓存：每帧都新建 StaticLayout 会拖慢绘制，按"文本+宽度+字号"缓存 */
         /* 每行歌词的 StaticLayout 缓存：4 个槽位。原来每帧建 4 个，换行时更密集，
            这是歌词动画卡的根因。key = 文本 + 宽度 + 字号档位。 */
-        private final String[] slKey = new String[12];
         private final String[] slText = new String[12];
         private final String[] slEl = new String[12];
         private final int[] slWidth = new int[12];
@@ -596,13 +580,6 @@ public class CardActivity extends Activity {
         private final android.text.StaticLayout[] lyLay = new android.text.StaticLayout[16];
         private final boolean[] lyHas = new boolean[16];
 
-        private boolean inCache(int slot, String kk) {
-            return slot >= 0 && slot < slCache.length && slCache[slot] != null && kk.equals(slKey[slot]);
-        }
-
-        private String probeCacheKey = "";
-        private android.text.StaticLayout probeCache = null;
-        private float probeExtraCache = 0f;
 
         /**
          * 绘制节拍。
@@ -752,7 +729,10 @@ public class CardActivity extends Activity {
             long nowKey = System.currentTimeMillis();
             if (staticCache != null && nowKey - lastKeyAt < 150) return;
             lastKeyAt = nowKey;
+            // 1.5.4.41：封面位图要单独进 key。播放器常常先发文本、后补图，
+            // 这时 artKey 不变；只按 artKey 判缓存会一直停在♪占位（实车 Apple Music 复现）。
             String key = "art:" + MediaListener.artKey
+                    + "|bmp:" + (MediaListener.art == null ? 0 : System.identityHashCode(MediaListener.art))
                     + "|" + VehicleData.pressure[0] + "," + VehicleData.pressure[1]
                     + "," + VehicleData.pressure[2] + "," + VehicleData.pressure[3]
                     + "|" + getWidth() + "x" + getHeight()
@@ -804,7 +784,8 @@ public class CardActivity extends Activity {
             if (FeatureGate.tyre()) VehicleData.refreshAdas();
             resolveNight();
             ensureStatic();
-            android.graphics.Rect cb = cv.getClipBounds();
+            boolean hasClip = cv.getClipBounds(clipRect);
+            Rect cb = hasClip ? clipRect : null;
             boolean full = cb == null || (cb.left <= 0 && cb.top <= 0
                     && cb.right >= getWidth() && cb.bottom >= getHeight());
             if (staticCache != null) {
@@ -1017,8 +998,6 @@ public class CardActivity extends Activity {
             }
         }
 
-        private String kpa(double v) { return v > 0 ? String.valueOf((int) v) : "-"; }
-
         private void drawTyre2(Canvas cv, float x, float y, String v, Paint.Align al) {
             float num = ClusterStyle.size("tnum");
             float unit = ClusterStyle.size("tunit");
@@ -1034,13 +1013,6 @@ public class CardActivity extends Activity {
             return ClusterStyle.strokeColor(el, nightMode);
         }
 
-        /** 白色（高亮度）字不再描边：描边是为了压花底，白字本身已经够跳。 */
-        private boolean noStrokeNeeded(int fill) {
-            int r = (fill >> 16) & 0xFF, g = (fill >> 8) & 0xFF, b = fill & 0xFF;
-            int a = (fill >>> 24) & 0xFF;
-            if (a < 40) return true;
-            return (r * 299 + g * 587 + b * 114) / 1000 > 220;
-        }
         /** 按元素设置绘制：描边开关/粗细/颜色 + 透明度 + 字重都由面板决定。 */
         private void styleText(Canvas cv, String s, float x, float y, float size, int color,
                                Paint.Align al, Typeface tf, String el) {
@@ -1070,17 +1042,6 @@ public class CardActivity extends Activity {
             }
             cv.drawText(s, x, y, txt);
         }
-        /** 不描边的纯填充绘制，字重按传入的 Typeface 走（不强制加粗）。 */
-        private void plain(Canvas cv, String s, float x, float y, float size, int color,
-                           Paint.Align al, android.graphics.Typeface tf) {
-            txt.setTypeface(tf);
-            txt.setTextSize(size);
-            txt.setTextAlign(al);
-            txt.setStyle(Paint.Style.FILL);
-            txt.setColor(color);
-            cv.drawText(s, x, y, txt);
-        }
-
         private void outlined(Canvas cv, String s, float x, float y, float size, int fillColor,
                               Paint.Align al, String el, float autoStroke) {
             txt.setTypeface(tfFor(el));
@@ -1447,7 +1408,6 @@ public class CardActivity extends Activity {
             }
             // 进度条已移除
         }
-        private final Paint progPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         /* ---------- 转动的唱片 ---------- */
         private Bitmap discBmp;
@@ -1526,51 +1486,10 @@ public class CardActivity extends Activity {
             cv.drawCircle(cx, cy, size / 2f, line);
         }
 
-        private Bitmap carCache;
-        private Bitmap getCar() {
-            if (carCache != null) return carCache;
-            try {
-                java.io.InputStream in = getContext().getAssets().open("car_top.webp");
-                carCache = android.graphics.BitmapFactory.decodeStream(in);
-                in.close();
-            } catch (Throwable ignored) {}
-            return carCache;
-        }
-
-        private int mix(int c1, int c2, float t) {
-            if (t < 0) t = 0;
-            if (t > 1) t = 1;
-            int a = (int) (((c1 >>> 24) & 0xFF) + (((c2 >>> 24) & 0xFF) - ((c1 >>> 24) & 0xFF)) * t);
-            int r = (int) (((c1 >> 16) & 0xFF) + (((c2 >> 16) & 0xFF) - ((c1 >> 16) & 0xFF)) * t);
-            int g = (int) (((c1 >> 8) & 0xFF) + (((c2 >> 8) & 0xFF) - ((c1 >> 8) & 0xFF)) * t);
-            int b = (int) ((c1 & 0xFF) + ((c2 & 0xFF) - (c1 & 0xFF)) * t);
-            return (a << 24) | (r << 16) | (g << 8) | b;
-        }
-
-        private void drawTyre(Canvas cv, float x, float y, String v, String temp, Paint.Align al) {
-            // always left-aligned from x: "255 kPa"
-            T(cv, v, x, y, 26f, FG, light, Paint.Align.LEFT);
-            T(cv, "kPa", x + 50f, y - 2f, 12f, FG_DIM2, light, Paint.Align.LEFT);
-        }
-
-        /** 1.4.70：**实时值，不保留旧数据**（用户口径）；无值显示 "--" */
         private String live(double v) { return v > 0 ? String.valueOf((int) v) : "--"; }
-
-        private String tyreStr(int i) {
-            int v = VehicleData.pressure[i];
-            if (v <= 0) return "--";
-            return String.valueOf(v);
-        }
-
-        private String tempStr(int i) { return ""; }
-
         private String fmt(double v) {
             return v > 0 ? String.format(java.util.Locale.US, "%.1f", v) : "--";
         }
-
-        private String elecPHMStr() { return fmt(VehicleData.elecPHM); }
-
-        private String fuelPHMStr() { return fmt(VehicleData.fuelPHM); }
 
         /** 0 是有效值（纯电油耗就是 0.0），只有负数/NaN 才显示 -- */
         private String fmtRate(double v) {

@@ -61,7 +61,6 @@ public class StyleEditor extends Dialog {
     private boolean syncing = false;
     private TextView sizeVal, alphaVal, strokeWVal, strokeOnBtn;
     private TextView[] weightBtns;
-    private GradientDrawable unused;
 
     /** 1.4.60：允许只编辑某一栏的元素（音乐 / 胎压 / 油耗），null = 全部 */
     private String[] scope = null;

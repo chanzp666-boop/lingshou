@@ -8,7 +8,7 @@ import java.security.MessageDigest
 /**
  * shell 侧看门狗的安装与拉起。
  *
- * 为什么需要它：灵手 App 内的四层守护（native daemon、:guard、RTC 心跳、BOOT_COMPLETED）
+ * 为什么需要它：灵手 App 内的多层守护（native daemon、:guard、RTC 心跳、BOOT_COMPLETED）
  * 全部跑在 com.byd.ls 自己的 UID 下。这台车机熄火是「整机 suspend」而不是断电，唤醒时
  * 没有任何广播，BOOT_COMPLETED 永远不来；进程一旦被清就没人能把它拉回来。
  * 看门狗常驻在 UID 2000：只被 suspend 冻结、不会被按 UID 清理，唤醒后 sleep 到期立刻巡检。
@@ -99,10 +99,14 @@ object WatchdogInstaller {
             clearStale(app, "upgrade")
         }
 
-        // 能走到写入路径，说明当前没有可用的在跑实例（脚本一致时会提前 return）。
-        // 上一轮异常退出可能留下 pid/lock；不清理的话新实例会在 mkdir 锁处直接退出，
-        // 表现为“脚本已写入，但看门狗永远起不来”。
-        ShellManager.exec(app, "rm -f $PIDFILE; rm -rf /data/local/tmp/ls-watchdog.lock", 4_000L)
+        // 1.5.4.38：这里不再删 pid/lock。
+        // 旧逻辑担心「上一轮异常退出留下残留」，但脚本自己已经处理得很干净：
+        // mkdir 失败 → kill -0 判活 → 死的就 rm -rf 重建（ls-watchdog.sh 抢锁段）。
+        // 在这里无条件删有两个实车后果：
+        //  1) isRunning 偶发误判（adblib exec 超时）时，把健康实例的锁删掉，新实例照样能抢到锁
+        //     → 两个实例同时跑（20:33 日志每行出现两次）；
+        //  2) 即使没双开，也让下一次启动变成「无锁可用」，把单例交给运气。
+        // 锁的裁决权只留给脚本，Kotlin 侧只负责写脚本和拉起。
 
         // 4.9 KB 的脚本 base64 后约 6.5 KB，超过 adbd 单条 OPEN 的安全上限（实测 8000 字节超时），
         // 必须走分块写入（每片 2048，独立文件再 cat 拼接）。

@@ -98,9 +98,13 @@ static void append_log(const char *logFile, const char *line) {
 }
 
 /**
- * 灵手是否还有任何一个 App 进程活着。
+ * 灵手**主进程**是否活着。
  *
- * 做法：扫 /proc/<pid>/cmdline，匹配 "com.byd.ls" 或 "com.byd.ls:xxx"。
+ * 做法：扫 /proc/<pid>/cmdline，只认完全等于 "com.byd.ls" 的那一个。
+ * 1.5.4.44：以前匹配 "com.byd.ls" 或 "com.byd.ls:xxx"，主进程被杀、:guard 还在时
+ * 也会判成“活着”，于是没人拉起，仪表卡片一直空着。:guard 单独由 GuardService 自证，
+ * 不参与这里的判活。
+ *
  * 以 App UID 运行时，别的进程的 cmdline 读不到（EACCES）→ 直接跳过，
  * 这类失败开销极小，不影响 2 秒一轮的扫描节奏。
  *
@@ -135,9 +139,10 @@ static bool app_alive(const char *pkg, pid_t selfPid) {
         if (n <= 0) continue;
         buf[n] = '\0';
 
-        if ((size_t) n >= plen && memcmp(buf, pkg, plen) == 0) {
-            const char c = buf[plen];
-            if (c == '\0' || c == ':') { found = true; break; }
+        // 只认主进程：cmdline 必须正好是包名，":guard" 等子进程不算。
+        if ((size_t) n >= plen && memcmp(buf, pkg, plen) == 0 && buf[plen] == '\0') {
+            found = true;
+            break;
         }
     }
     closedir(d);

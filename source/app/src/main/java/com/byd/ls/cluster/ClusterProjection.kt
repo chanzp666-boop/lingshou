@@ -50,8 +50,6 @@ object ClusterProjection {
     const val TYPE_IVI_TO_CLUSTER = 1000
 
     const val MODE_FULL = 16
-    const val MODE_HALF = 17
-    const val MODE_CLOSE = 18
 
     /** 服务端返回码：第一个 int 0 = 接受 */
     const val OK = 0
@@ -176,12 +174,6 @@ object ClusterProjection {
         if (now - lastReapplyAt < REAPPLY_GAP_MS) return
         lastReapplyAt = now
         sendAsync(ctx, "导航", "ls-nav-proj")
-    }
-
-    /** 单测用：清掉节流窗口 */
-    fun resetReapplyForTest() {
-        lastReapplyAt = 0L
-        appRef = null
     }
 
 }

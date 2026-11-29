@@ -23,7 +23,6 @@ public final class NavState {
     public static volatile boolean navigating = false;
     public static volatile String source = "none";
 
-    private static long lastTrueAt = 0L;
     /** 最后一次收到高德广播的时刻（不管 EXTRA_STATE 是 0 还是非 0）。 */
     private static volatile long lastBroadcastAt = 0L;
 
@@ -40,18 +39,6 @@ public final class NavState {
         startPoller();
         wakePoller();
     }
-
-    /**
-     * 1.4.192：事件不仅要把轮询提速，还必须让 B1 的空闲 helper 立刻截新帧。
-     * 否则 poller 醒来后一直读到旧 .nav_metrics（4s TTL）和新鲜心跳，只能返回缓存，
-     * 要等 helper 自己的 60s 兜底帧 —— 现场 18:21:08→18:22:07 的第二段 60 秒就是这个。
-     */
-    public static void eventBoost(long ms) {
-        if (!demandOn || detectOff) return;
-        requestCaptureAsync();
-        boost(ms);
-    }
-
     static boolean boostActive() {
         return android.os.SystemClock.elapsedRealtime() < boostUntil;
     }
@@ -59,11 +46,6 @@ public final class NavState {
     /** 高德广播 90 秒内有效：这段时间完全不需要截图探测（screencap 是全场最贵的一次操作）。 */
     public static boolean broadcastFresh() {
         return android.os.SystemClock.elapsedRealtime() - lastBroadcastAt < 3000L;
-    }
-
-    /** 高德广播链路还活着：只要 3 秒内来过包，就不必高频截图（screencap 一次 5.5MB）。 */
-    public static void noteBroadcast() {
-        lastBroadcastAt = android.os.SystemClock.elapsedRealtime();
     }
 
     // ------------------------------------------------------------------
@@ -137,14 +119,6 @@ public final class NavState {
     private static boolean overrideValue = false;
 
     private NavState() {}
-
-    /** false 的时候如果刚才是 true，且在保持期内，就不改（卡片文本会闪）。 */
-    public static void setWithHold(boolean nav, String src, long holdMs) {
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (nav) { lastTrueAt = now; set(true, src); return; }
-        if (navigating && now - lastTrueAt < holdMs) return;
-        set(false, src);
-    }
 
     public static void set(boolean nav, String src) {
         if (!demandOn || detectOff) return;

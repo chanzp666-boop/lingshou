@@ -99,10 +99,10 @@ class GestureEngineDampingTest {
     }
 
     @Test
-    fun axisLocksAfterFirstDirection() {
+    fun axisCanSwitchAfterFirstDirection() {
         val e = engine()
         e.onSample(3, 100f, 100f, 0)
         assertEquals(GestureEngine.Step(GestureEngine.Kind.WIND, 1), e.onSample(3, 196f, 100f, 100))
-        assertNull(e.onSample(3, 196f, 300f, 300))
+        assertEquals(GestureEngine.Step(GestureEngine.Kind.TEMP, -1), e.onSample(3, 196f, 300f, 300))
     }
 }

@@ -91,7 +91,14 @@ class GestureRecognizer(
     var onGestureRelease: (() -> Unit)? = null
 
     fun onTouch(edge: Edge, ev: MotionEvent) {
-        if (blocked) return
+        if (blocked) {
+            // 1.5.4.33：桌面拦截期间收到抬手/取消也必须收回全屏抓取，
+            // 否则边条停留在 MATCH_PARENT 且可触摸，整屏触摸被我们吞掉。
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                runCatching { onGestureRelease?.invoke() }
+            }
+            return
+        }
         if (edge == Edge.BOTTOM && bottomPaused) return
 
         when (ev.actionMasked) {
@@ -194,7 +201,9 @@ class GestureRecognizer(
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                // 系统取消触摸不是用户抬手，不能补判触发 BACK/HOME
+                // 系统取消触摸不是用户抬手，不能补判触发 BACK/HOME；
+                // 但全屏抓取必须释放（1.5.4.33：原来只在 UP 释放，CANCEL 后边条永远全屏）
+                runCatching { onGestureRelease?.invoke() }
                 triggered = false
                 if (!paused) suppressUntil = System.currentTimeMillis() + _SUPPRESS_MS
                 paused = false

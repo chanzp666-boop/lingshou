@@ -70,4 +70,20 @@ class GestureEngineTest {
         assertNull(e.onSample(3, 340f, 100f, 200))
         assertEquals(GestureEngine.Step(GestureEngine.Kind.WIND, 1), e.onSample(3, 340f, 100f, 600))
     }
+    @Test
+    fun windStepThenMoveUpSwitchesToTempWithoutLifting() {
+        val e = engine()
+        e.onSample(3, 100f, 100f, 0)
+        assertEquals(GestureEngine.Step(GestureEngine.Kind.WIND, -1), e.onSample(3, -20f, 100f, 100))
+        assertEquals(GestureEngine.Step(GestureEngine.Kind.TEMP, 1), e.onSample(3, -20f, 4f, 200))
+    }
+
+    @Test
+    fun tempStepThenMoveRightSwitchesToWindWithoutLifting() {
+        val e = engine()
+        e.onSample(3, 100f, 300f, 0)
+        assertEquals(GestureEngine.Step(GestureEngine.Kind.TEMP, 1), e.onSample(3, 100f, 180f, 100))
+        assertEquals(GestureEngine.Step(GestureEngine.Kind.WIND, 1), e.onSample(3, 220f, 180f, 200))
+    }
+
 }

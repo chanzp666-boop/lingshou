@@ -59,6 +59,9 @@ class LsApp : Application() {
         if (!com.byd.ls.cluster.FeatureGate.card() || !com.byd.ls.cluster.FeatureGate.vehicle()) {
             runCatching { com.byd.ls.shell.BydDirect.unregisterStatisticListener() }
         }
+        if (!com.byd.ls.cluster.FeatureGate.card()) {
+            runCatching { com.byd.ls.shell.BydDirect.unregisterAdasListener() }
+        }
         // 1.4.138：投影补发需要 app ctx（卡片重建/导航开始两条路径都用它）
         runCatching { com.byd.ls.cluster.ClusterProjection.remember(this) }
         // 1.5.0-beta2：全屏导航下由 app 进程常驻兜底补 16（不依赖卡片 onResume，卡片未起也能保持）
@@ -113,6 +116,14 @@ class LsApp : Application() {
         // 所有拉起路径（开机、JobScheduler、闹钟、看门狗自己）最终都会走这里，等于给自己上保险。
         if (isMainProcess()) {
             CoroutineScope(Dispatchers.IO).launch {
+                // 1.5.4.33：真开机后 60s 静默窗内不碰 adbd（让给迪加等靠 adb 自启的同机应用，见 BootReceiver.BOOT_QUIET_MS）。
+                // 窗口外（点火重放 / Job 补拉 / 被拉起）仍立即补装。
+                val quiet = (com.byd.ls.receiver.BootReceiver.BOOT_QUIET_MS - android.os.SystemClock.elapsedRealtime())
+                    .coerceAtLeast(0L)
+                if (quiet > 0) {
+                    LsLog.i(TAG, "开机静默窗：看门狗补装推迟 ${quiet / 1000}s")
+                    kotlinx.coroutines.delay(quiet)
+                }
                 runCatching { com.byd.ls.shell.WatchdogInstaller.ensure(this@LsApp, "app-init") }
                 // 任何拉起路径（开机/看门狗/JobScheduler/闹钟/用户点开）最终都到这里：
                 // 5s 后补一次无障碍自愈与卡片巡检，避免"进程起来了但功能没起来"。

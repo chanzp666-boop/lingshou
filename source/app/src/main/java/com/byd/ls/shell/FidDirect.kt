@@ -67,35 +67,16 @@ object FidDirect {
     @Volatile
     private var running = false
 
-    @Volatile
-    private var adasRunning = false
     private var pollThread: Thread? = null
-    private var adasThread: Thread? = null
-    @Volatile
-    private var adasAt = 0L
-    @Volatile
-    private var adasSoc = Double.NaN
-    @Volatile
-    private var adasSusp = Double.NaN
-    @Volatile
-    private var adasFastUntil = 0L
-
-    /** 轮询节拍：1 s 醒一次、缓存 1 s；整表数据燃料/胎压等用这一路。 */
-    private const val POLL_MS = 1_000L
 
     /**
-     * 1.4.164：ADAS 保电/云辇专用快通道。
-     * 只读 1009:1186988086 和 1023:938475528 两条 fid，300 ms 一版；
-     * 不再为了两个状态反复读整张 129 条表，状态切换延迟不再受整表轮询影响。
+     * 轮询节拍：3 s 醒一次、缓存 1 s。
+     *
+     * 1.5.4.41：探针证实胎压/油耗/SOC 都拿不到可靠的被动事件（胎压事件单 id 无轮位，
+     * 且正是 1.4.53 删掉的错误源），事件无法替代整表直读。把 1 s 放宽到 3 s，
+     * 卡片字段仍是全量直读，只是刷新粒度变粗；CPU 从约 1.1% 降到约 0.4%。
      */
-    private const val ADAS_SPEC = "1009:1186988086;1023:938475528"
-    // 1.4.184：稳态 1s 一版，检测到变化后 5s 内切回 300ms 快档。
-    // 稳态时 ADAS 两条 fid 的变化概率极低，没必要一直 300ms 打 binder；
-    // 用户切换模式后最迟 1s 发现，随后 5s 快档保证连续切换也跟得上。
-    private const val ADAS_FAST_MS = 300L
-    private const val ADAS_SLOW_MS = 500L
-    private const val ADAS_FAST_HOLD_MS = 5_000L
-    private const val ADAS_STALE_MS = 2_000L
+    private const val POLL_MS = 3_000L
 
     @JvmStatic
     fun snapshot(): Snapshot? {
@@ -120,7 +101,6 @@ object FidDirect {
             return null
         }
         start()
-        if (FeatureGate.tyre()) startAdas()
         if (force) {
             val t = Thread({ runCatching { pollOnce() } }, "LsFidOnce")
             t.isDaemon = true
@@ -133,81 +113,8 @@ object FidDirect {
     @JvmStatic
     fun stop() {
         running = false
-        adasRunning = false
         runCatching { pollThread?.interrupt() }
-        runCatching { adasThread?.interrupt() }
         last = null
-        adasAt = 0L
-        adasSoc = Double.NaN
-        adasSusp = Double.NaN
-    }
-
-    /**
-     * 最近一次 ADAS 快照：`[socSaveMode, suspensionMode]`，任一无效为 NaN。
-     * 超过 [ADAS_STALE_MS] 没更新就返回 null，调用方不覆盖已有状态。
-     */
-    @JvmStatic
-    fun adasValues(): DoubleArray? {
-        if (!FeatureGate.card() || !FeatureGate.tyre()) return null
-        val at = adasAt
-        if (at == 0L || System.currentTimeMillis() - at > ADAS_STALE_MS) return null
-        return doubleArrayOf(adasSoc, adasSusp)
-    }
-
-    private fun startAdas() {
-        if (!FeatureGate.card() || !FeatureGate.tyre() || adasRunning) return
-        synchronized(this) {
-            if (!FeatureGate.card() || !FeatureGate.tyre() || adasRunning) return
-            adasRunning = true
-            // 首次启动先给 5s 快档：冷启动/唤醒后尽快拿到第一版状态
-            adasFastUntil = System.currentTimeMillis() + ADAS_FAST_HOLD_MS
-            val t = Thread({
-                while (adasRunning && FeatureGate.card() && FeatureGate.tyre()) {
-                    runCatching { pollAdasOnce() }.onFailure { LsLog.w(TAG, "adas poll: " + it.message) }
-                    if (!adasRunning) break
-                    val sleep = if (System.currentTimeMillis() < adasFastUntil) ADAS_FAST_MS else ADAS_SLOW_MS
-                    try {
-                        Thread.sleep(sleep)
-                    } catch (ignored: InterruptedException) {
-                        if (!adasRunning) break
-                    }
-                }
-                adasRunning = false
-                adasThread = null
-            }, "LsFidAdas")
-            adasThread = t
-            t.isDaemon = true
-            t.start()
-        }
-    }
-
-    private fun pollAdasOnce() {
-        if (!FeatureGate.card() || !FeatureGate.tyre() || appCtx == null) return
-        val text = BydDirect.fidsTextApp(ADAS_SPEC).orEmpty()
-        if (text.isEmpty() || text.startsWith("ERR")) return
-        var soc = Double.NaN
-        var susp = Double.NaN
-        for (line in text.lineSequence()) {
-            val eq = line.indexOf('=')
-            if (eq <= 0) continue
-            val addr = line.substring(0, eq).trim()
-            val v = line.substring(eq + 1).trim()
-            val fid = byAddr[addr] ?: continue
-            val d = decode(fid, v) ?: continue
-            when (fid.name) {
-                "socSaveMode" -> if (d >= 0.0 && d <= 3.0) soc = d
-                "suspensionMode" -> if (d >= 1.0 && d <= 2.0) susp = d
-            }
-        }
-        if (soc.isNaN() && susp.isNaN()) return
-        val changed = (!soc.isNaN() && soc != adasSoc) || (!susp.isNaN() && susp != adasSusp)
-        if (!soc.isNaN()) adasSoc = soc
-        if (!susp.isNaN()) adasSusp = susp
-        adasAt = System.currentTimeMillis()
-        if (changed) {
-            adasFastUntil = System.currentTimeMillis() + ADAS_FAST_HOLD_MS
-            LsLog.i(TAG, "adas fast socSave=" + soc + " susp=" + susp)
-        }
     }
 
     private fun start() {
@@ -344,19 +251,6 @@ object FidDirect {
             null
         }
         return again?.stdout?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("ERR") }
-    }
-
-    @Suppress("unused")
-    private fun buildSpecUnused(): String {
-        val byDev = LinkedHashMap<Int, MutableList<Int>>()
-        for (f in FidCatalog.all) byDev.getOrPut(f.dev) { ArrayList() }.add(f.fid)
-        val sb = StringBuilder()
-        for ((dev, fids) in byDev) {
-            if (sb.isNotEmpty()) sb.append(';')
-            sb.append(dev).append(':')
-            sb.append(fids.joinToString(","))
-        }
-        return sb.toString()
     }
 
     /** 原始串 → 显示值；无效返回 null（该 fid 本车不支持或此刻无值）。 */

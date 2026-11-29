@@ -144,7 +144,6 @@
                 <action android:name="android.intent.action.USER_PRESENT" />
                 <!-- 1.4.96：车机唤醒不一定发 USER_PRESENT，SCREEN_ON 才是可靠的亮屏信号 -->
                 <action android:name="android.intent.action.SCREEN_ON" />
-                <action android:name="android.intent.action.SCREEN_OFF" />
                 <!-- 仪表模块的链式闹钟（AlarmKeeper 自己排自己收，只有本 App 会发） -->
                 <action android:name="com.byd.ls.cluster.TICK" />
             </intent-filter>

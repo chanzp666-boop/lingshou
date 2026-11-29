@@ -1,8 +1,17 @@
 # 变更记录
 
+## 1.5.4.46（versionCode 2698，2026-11-29）
+
+- **版本**：`versionCode 2698` / `versionName 1.5.4.46`；包名 `com.byd.ls`，使用独立公开 release 签名。公开 code 2698 保证已装 1.5.4.6 / 2697 可直接覆盖升级。
+- **功能同步**：同步 1.5.4.46 恢复链节拍收口，TICK 快速窗 15s、常态 30s、丢失 10s；看门狗 60s 闸门；卡片心跳新鲜时跳过 heal；`CardActivity` 复用歌词 `Rect`，减少每帧分配。
+- **保留能力**：全关门控、导航 `amapsig` 早信号、小窗歌词静态帧停绘、QQ/酷狗歌词候选回退仍完整保留。
+- **公开边界保留**：ADB 手动授权仍走 `connectForAuthorization`（`abortOnUnauthorised=false`）；胎压仍由 `TyreSource` 优先迪加 `127.0.0.1:8988`、5s 无完整四轮才回退原生映射；远程调试固定关闭，无 `ACTION_RPC`。
+- **构建/验证**：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**164 tests / 0 failures / 0 errors**；APK 1,522,254 B，sha256 `cb166aab09cfc095bc295a497b81732d06747243e3516519d7c9fda8a495d2d8`；公开证书校验通过。
+- **产物**：`apk/lingshou-1.5.4.46.apk`；历史 `v1.5.4.6`、`v1.5.3` 的 tag、Release 与 APK 保留。
+
 ## 1.5.4.6（versionCode 2697，2026-11-26）
 
-- **版本**：`versionCode 2697` / `versionName 1.5.4.6`；包名 `com.byd.ls`，使用独立公开 release 签名。公开 code 2697 保证已装 1.5.3 / 2696 可直接覆盖升级；显示版本与自用最新版一致。
+- **版本**：`versionCode 2697` / `versionName 1.5.4.6`；包名 `com.byd.ls`，使用独立公开 release 签名。公开 code 2697 保证已装 1.5.3 / 2696 可直接覆盖升级；显示版本对齐 1.5.4.6。
 - **功能同步**：将 1.5.3beta1/beta2 至 1.5.4.6 的公开可同步改动合入公开源码，包括完整全关门控、导航早信号、小窗歌词静态帧停绘、歌词候选回退。
 - **全关门控**：新增 `FeatureGate`；卡片/油耗/胎压/音乐关闭后停止对应窗口、监听、轮询、线程、网络与歌词请求；重开后恢复。跨进程卡片 flag 继续供 `:guard` 与 shell 看门狗使用。
 - **歌词策略**：主源网易云先行 1.8s，超时或未命中再启动 QQ/酷狗/酷我三源对冲；总预算 9s。只有四源都干净返回“没有这首歌”才写 24h 负缓存；音乐关闭立即断开在途请求并作废旧 generation。

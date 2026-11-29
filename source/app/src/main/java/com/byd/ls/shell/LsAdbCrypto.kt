@@ -21,8 +21,6 @@ import java.security.Signature
 object LsAdbCrypto {
 
     private const val TAG = "Ling_ADB"
-    private const val FILE_PRIV = "privKey"
-    private const val FILE_PUB = "pubKey"
 
     /** PKCS#1 v1.5 的 SHA-1 DigestInfo 前缀（15 字节），后面直接拼 20 字节 token */
     private val SHA1_DIGEST_INFO = byteArrayOf(

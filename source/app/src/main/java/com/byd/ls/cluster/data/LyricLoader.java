@@ -1037,24 +1037,6 @@ public class LyricLoader {
         return false;
     }
 
-    private static boolean isMetaLine(String body) {
-        String b = body.trim();
-        if (b.length() == 0) return true;
-        // 必须带冒号（「词：李焯雄」），纯歌词很少有
-        int c1 = b.indexOf('：'), c2 = b.indexOf(':');
-        int c = c1 >= 0 ? c1 : c2;
-        if (c <= 0 || c > 6) return false;          // 冒号太靠后，不是标签
-        String tag = b.substring(0, c).trim();
-        String[] META = {"词", "曲", "编曲", "作词", "作曲", "制作", "监制", "出品",
-                "混音", "录音", "和声", "吉他", "贝斯", "鼓", "弦乐", "母带",
-                "op", "sp", "出品人", "统筹", "发行", "企划"};
-        for (String m : META) {
-            if (tag.equalsIgnoreCase(m)) return true;
-        }
-        return false;
-    }
-
-
     public static int indexAt(long positionMs) {
         List<Long> t = times;
         int lo = 0, hi = t.size() - 1, ans = -1;

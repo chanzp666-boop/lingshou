@@ -367,14 +367,6 @@ class GlobalGestureService : Service(), SharedPreferences.OnSharedPreferenceChan
             }
         }
 
-        fun applyConfigNow(ctx: Context) {
-            runCatching {
-                ctx.startService(
-                    Intent(ctx, GlobalGestureService::class.java).setAction(ACTION_APPLY_CONFIG)
-                )
-            }
-        }
-
         /**
          * 重建三条边缘悬浮条（掉线的第一层自愈）。
          *

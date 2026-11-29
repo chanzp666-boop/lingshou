@@ -4,22 +4,11 @@ import com.byd.ls.cluster.cfg.ClusterDebug;
 import com.byd.ls.cluster.FeatureGate;
 
 
-import java.io.BufferedReader;
-import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileReader;
-import java.io.FileWriter;
-import java.io.InputStream;
-
 /**
  * 车辆数据。
  *
- * 油耗口径：不再用「本次行程」，改成**累计寄存器 + 50km 滚动窗口**。
- * 原因：tripStatistics 的 fuelDelta 只有 0.1L 刻度，分母 1.5km 时误差就有 ±6.7 L/100km；
- * 而累计寄存器（总电耗/总燃油消耗/里程值，都是 0.1 刻度）用 50km 窗口时误差只有 ±0.2。
- *
- * 采样：每 60s 往 /sdcard/clusterlab_fuel.csv 追加一行 km,kwh,L，只保留最近 120km。
- * 窗口不足 5km（刚上车 / 刚装车）时退回全生命周期均值，并置 estimated=true 让界面加 ≈。
+ * 油耗口径：1.4.55 起只显示车机自身「最近段综合油耗」直读值（1246785586）；
+ * 本类不再做累计寄存器/滚动窗口自算，也没有自算兜底。
  */
 public class VehicleData {
     public static volatile int[] pressure = new int[]{-1, -1, -1, -1};
@@ -27,98 +16,18 @@ public class VehicleData {
     public static volatile double fuelPHM = 0;     // L/100km
     public static volatile double totalPHM = 0;    // L/100km（综合）
     public static volatile boolean ok = false;
-    public static volatile boolean estimated = true;
-    public static volatile double winKm = 0;       // 实际参与计算的里程跨度
     public static volatile String lastError = "";
 
-    /** 从迪友桌面卡片抓到的「最近能耗」（每百公里），2 分钟内有效。 */
-    public static volatile double dyElec = -1;
-    public static volatile long dyAt = 0L;
-    /** 迪友数据超过 2 分钟没更新（只用于日志提示，不再回落）。 */
-
-    /** 迪友值的持久化文件：迪友崩溃/重启期间用它顶住，避免开机先显示错的迪加口径。 */
     /** 胎压上次读取时刻（单独节流）。 */
     private static long lastPressureAt = 0L;
-    private static boolean dyLoaded = false;
 
-    /** 遥测库最近行驶窗口（100km 内），迪友卡片失效后的替代口径。 */
-    public static volatile double winElec = 0;
-    public static volatile double winFuel = 0;
+    /** 数据来源：车机直读时为“车机”；没有有效值时为“无”。 */
+    public static volatile String statSource = "无";
 
-    // ---- 显示迟滞（1.2.34）：数字要稳，不能每次采样抖 0.1 ----
-    // 规则：与当前显示值相差 <0.1 一律不动；>=0.1 必须连续两次采样都同向才改。
-    private static double shownFuel = -1, shownElec = -1;
-
-    // 1.4.119：删掉 displayOffsetPHM（默认 +0.1 的「油耗偏置」）。
-    // 原意是自算口径比仪表低 0.1–0.2 时补一点，但从 1.4.55 起综合油耗就只用车机直读值
-    // （1246785586 / fid fuelConsumption），偏置早已不参与任何计算，只是一个远程可改的
-    // 死开关 —— 留着反而会让人以为「显示是加了 0.1 的」。见 docs/13 §11。
-
-    /**
-     * 数据来源（1.4.16）："车机" = 直读 BYDAutoStatisticDevice.getLastFuelConPHMValue()；
-     * "自算" = 本类用总燃油/总电耗寄存器折算。车机口径下**不再叠加**电耗折算与显示偏置，
-     * 否则就是"拿车机的值再加一遍偏置"，必然比仪表高。
-     */
-    public static volatile String statSource = "自算";
-    private static volatile double directTotal = -1;
-    private static int fuelHold = 0, elecHold = 0;
-
-    /** 统一出口：任何口径算出来的油耗/电耗都从这里落到显示值上。 */
-    private static synchronized void setDisplay(double f, double e) {
-        if (shownFuel < 0) shownFuel = f;
-        else if (Math.abs(f - shownFuel) >= 0.1) { if (++fuelHold >= 2) { shownFuel = f; fuelHold = 0; } }
-        else fuelHold = 0;
-        if (shownElec < 0) shownElec = e;
-        else if (Math.abs(e - shownElec) >= 0.1) { if (++elecHold >= 2) { shownElec = e; elecHold = 0; } }
-        else elecHold = 0;
-        fuelPHM = shownFuel;
-        elecPHM = shownElec;
-        // 1.4.55：综合油耗只用车机值（1246785586）；读不到时保留上次，绝不自算
-        if (!Double.isNaN(nFuelPHM)) totalPHM = nFuelPHM;
-    }
-    public static volatile long winAt = 0L;
-
-    private static final String HIST = "/sdcard/clusterlab_fuel.csv";
-    /** 迪加写的遥测库（全球可读），用来给窗口做"历史预热"，装好就有 50km 数据。 */
-    /**
-     * 窗口长度（km）。1.4.15 起可配，0 = 用「生命周期累计」口径。
-     *
-     * 现场反馈「比仪表低很多」：仪表那个数通常是**总累计 / 小计**口径，
-     * 而我们固定 50km 窗口，在近期高速/电驱占比高时会明显偏低。
-     * 远程用 `cfg.fuelWindow value=<0|20|50|100|200>` 调，0 为累计口径。
-     */
-    public static volatile double windowKm = 50.0;
-    private static final double DEFAULT_WINDOW_KM = 50.0;
-    /** 只要有 0.3km 的跨度就开始出数（原来 5km 的门槛会让人以为没在算）。 */
-    private static final double MIN_KM = 0.3;
-    /**
-     * 先验权重（等效公里数）：窗口值按跨度加权，和生命周期均值做收缩。
-     * 0.1L 的刻度在 0.3km 上等于 33L/100km，不收缩就没法看；
-     * 跨度越大越接近窗口真实值（50km 时窗口占 91%）。
-     */
-    private static final double PRIOR_KM = 5.0;
-    private static final long STATS_MS = 3000L;    // 计数器轮询
-    private static final long SAMPLE_MS = 60000L;   // 锚点落盘
-    private static final double KWH_PER_L = 3.5;
-
-    /** 每行 [里程 km, 总电耗 kWh, 总燃油 L]，按里程升序。 */
-    private static final java.util.ArrayList<double[]> SAMPLES = new java.util.ArrayList<double[]>();
-    private static boolean loaded = false;
-    private static long lastSampleAt = 0L;
-    private static boolean computed = false;
-    private static long lastFuelDbAt = 0L;
-    private static boolean fuelDbOk = false;
-    private static double fuelDbValue = -1;
-    private static double elecDbValue = 0;
-    private static double curKm = 0, curKwh = 0, curL = 0;
     private static long lastTry = 0L;
     private static volatile boolean busy = false;
     private static volatile long lastApiLogAt = 0L;
     private static volatile long lastFidLogAt = 0L;
-    private static double lifeE = 0, lifeF = 0;
-    private static long lastTripAt = 0;
-    private static boolean tripOk = false;
-    private static long bydLogAt = 0L;
 
     private static volatile long busySince = 0L;
 
@@ -174,8 +83,7 @@ public class VehicleData {
                                 + "/" + pressure[2] + "/" + pressure[3]
                                 + " e=" + String.format(java.util.Locale.US, "%.1f", elecPHM)
                                 + " f=" + String.format(java.util.Locale.US, "%.1f", fuelPHM)
-                                + " t=" + String.format(java.util.Locale.US, "%.1f", totalPHM)
-                                + (estimated ? " (life)" : (" (win " + String.format(java.util.Locale.US, "%.1f", winKm) + "km)")));
+                                + " t=" + String.format(java.util.Locale.US, "%.1f", totalPHM));
                     }
                 } catch (Throwable t) {
                     lastError = String.valueOf(t);
@@ -201,15 +109,20 @@ public class VehicleData {
      */
     public static void refreshAdas() {
         if (!FeatureGate.card() || !FeatureGate.tyre()) return;
-        double[] a = com.byd.ls.shell.FidDirect.adasValues();
-        if (a == null) return;
+        // 1.5.4.22：保电/云辇改事件驱动；这里只保证监听已挂上，不再读 FID。
+        android.content.Context ctx = com.byd.ls.LsApp.appContext();
+        if (ctx != null) com.byd.ls.shell.BydDirect.registerAdasListener(ctx);
+    }
+
+    /** BYDAuto charging/setting 推送：保电 1/2、云辇 1/2，直接更新并重绘。 */
+    public static void onAdasEvent(int ev, double value) {
         boolean changed = false;
-        if (a.length > 0 && !Double.isNaN(a[0]) && a[0] >= 0 && a[0] <= 3 && nSocSave != a[0]) {
-            nSocSave = a[0];
+        if (ev == 1186988086 && value >= 1 && value <= 2 && nSocSave != value) {
+            nSocSave = value;
             changed = true;
         }
-        if (a.length > 1 && !Double.isNaN(a[1]) && a[1] >= 1 && a[1] <= 2 && nSuspension != a[1]) {
-            nSuspension = a[1];
+        if (ev == 938475528 && value >= 1 && value <= 2 && nSuspension != value) {
+            nSuspension = value;
             changed = true;
         }
         Runnable r = adasInvalidator;
@@ -250,8 +163,9 @@ public class VehicleData {
         if (!Double.isNaN(v) && v > 0.05 && v < 60) { nFuelPHM = v; totalPHM = v; }
         v = s.value("soc");               if (!Double.isNaN(v)) nSoc = v;
         // 1.4.156：保电开关/云辇模式只接受枚举范围内的值，-1/255 这类哨兵不覆盖已有有效值。
-        v = s.value("socSaveMode");       if (!Double.isNaN(v) && v >= 0 && v <= 3) nSocSave = v;
-        v = s.value("suspensionMode");    if (!Double.isNaN(v) && v >= 1 && v <= 2) nSuspension = v;
+        // 事件已接管后，整表 FID 只负责首次填充，不能反覆盖新事件。
+        v = s.value("socSaveMode");       if (nSocSave < 0 && !Double.isNaN(v) && v >= 0 && v <= 3) nSocSave = v;
+        v = s.value("suspensionMode");    if (nSuspension < 0 && !Double.isNaN(v) && v >= 1 && v <= 2) nSuspension = v;
         v = s.value("evRangeKm");         if (!Double.isNaN(v)) nRange = v;
         v = s.value("insideTemp");        if (!Double.isNaN(v)) nInsideTemp = v;
         v = s.value("exteriorTemp");      if (!Double.isNaN(v)) nExteriorTemp = v;
@@ -280,7 +194,6 @@ public class VehicleData {
      * 读不到（helper 未就绪/类不可加载）返回 false，调用方回退自算。
      */
     // ==== 原生缓存（1.4.18：全部车辆量来自 BYD framework，不再有第三方 App）====
-    private static volatile long nativeAt = 0L;
     private static volatile double nFuelPHM = Double.NaN;   // 1246785586 综合油耗（50km 等效，仪表口径）
     private static volatile double nFuelLast = Double.NaN;  // 1032863782 最近段油耗（纯油，本车不下发）
     private static volatile double nFuelInst = Double.NaN;  // 1246760996 瞬时油耗（HEV 模式才推）
@@ -328,7 +241,6 @@ public class VehicleData {
     public static volatile double nHvVolt = -1, nInsulation = -1;
     /** 充电枪连接状态（枚举，见 FidCatalog 的 chargeGunState）。 */
     public static volatile int nChargeGun = -1;
-    private static final long NATIVE_MS = 5_000L;
 
     /**
      * 一次 app_process 批量读全部原生量（`--batch statistic …`），5 秒缓存。
@@ -393,11 +305,8 @@ public class VehicleData {
             if (raw != null && !raw.startsWith("ERR")) {
                 double av = Double.parseDouble(raw);
                 if (av > 0.05 && av < 60) {
-                    directTotal = av;
                     statSource = "车机";
                     applyDirect(av);
-                    estimated = false;
-                    computed = true;
                     return true;
                 }
             }
@@ -412,11 +321,8 @@ public class VehicleData {
         if (v <= 0 || v > 10000) return false;
         // 刻度：车机多为 0.1 L/100km；若值明显是整数倍（>60）按 0.1 折算
         if (v > 60) v = v / 10.0;
-        directTotal = v;
         statSource = "车机";
         applyDirect(v);
-        estimated = false;
-        computed = true;
         return true;
     }
 
@@ -776,16 +682,13 @@ public class VehicleData {
             if (pollNativeFuel(ctx)) return true;
             double v = nFuelPHM;
             if (Double.isNaN(v) || v <= 0.05 || v > 60) {
-                if (statSource.equals("车机")) statSource = "自算";
+                statSource = "无";
                 return false;
             }
-            directTotal = v;
             statSource = "车机";
             applyDirect(v);   // applyDirect 会把 fuelPHM 也置成综合值，下面按纯油/电耗各自的车机值改回来
             if (!Double.isNaN(nFuelLast) && nFuelLast > 0.05 && nFuelLast < 60) fuelPHM = nFuelLast;
             if (!Double.isNaN(nElecPHM) && nElecPHM > 0) elecPHM = nElecPHM;
-            estimated = false;
-            computed = true;
             return true;
         } catch (Throwable t) {
             return false;
@@ -799,8 +702,6 @@ public class VehicleData {
      * 不要自己算——迟滞会让它比仪表慢半拍、看起来"差 0.1"。
      */
     private static synchronized void applyDirect(double total) {
-        shownFuel = total;
-        fuelHold = 0;
         fuelPHM = total;
         totalPHM = total;
     }
@@ -810,197 +711,8 @@ public class VehicleData {
         refreshNative(ctx);
         // 1) 最优先：车机自己的「最近段」值（仪表同源）
         if (pollStatistic(ctx)) return;
-        statSource = "自算";
-        // 综合油耗 = 油耗(L/100km) + 电耗(kWh/100km) / 3.5，两个量都必须是「一段里程上的平均」。
-        // 只用迪加自己记下来的真实数据：vehicle_telemetry.db 的 CAN 分段、/api/currentTrip。
-        // v4.9.3：口径统一成「一段里程上的平均」，并把迪加「百公里电耗」彻底踢出主路径。
-        // 实测同一次刷新里它会给到 49.3 kWh/100km，而最近 50km 的 CAN 分段是 15.9，
-        // 两者来回切换就是用户看到的「综合油耗一直跳」；而且它只是电耗，压根没算油耗。
-        // 顺序：1) 最近 50km 分段（稳定、覆盖够）→ 2) 本次行程（里程短时）→ 3) 都取不到就保留上次显示值。
+        statSource = "无";
         if (totalPHM < 0 && !Double.isNaN(nFuelPHM)) totalPHM = nFuelPHM;
-        estimated = false;
-    }
-
-    /** 本次行程口径：直接读迪加 /api/currentTrip 的真实 delta。 */
-
-
-
-    private static void pollWindow(android.content.Context ctx) {
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (lastSampleAt != 0 && now - lastSampleAt < STATS_MS) return;
-        lastSampleAt = now;
-
-        double kwh = valD("总电耗");
-        double lit = valD("总燃油消耗");
-        double km = valD("里程值");
-        if (km <= 0 || kwh < 0 || lit < 0) return;
-
-        curKm = km;
-        curKwh = kwh;
-        curL = lit;
-        lifeE = kwh / km * 100.0;
-        lifeF = lit / km * 100.0;
-
-        if (!loaded) {
-            load();
-            loaded = true;
-        }
-
-        // 锚点：每走 0.2km 落一条；原地不动时只刷新最后一条，
-        // 否则停车吹空调/怠速的耗电会全部算进"每百公里"里，数字直接起飞。
-        if (SAMPLES.isEmpty()) {
-            SAMPLES.add(new double[]{km, kwh, lit});
-            save();
-        } else {
-            double[] last = SAMPLES.get(SAMPLES.size() - 1);
-            double moved = km - last[0];
-            if (moved >= 0.2) {
-                SAMPLES.add(new double[]{km, kwh, lit});
-                prune();
-                save();
-            } else if (moved < 0.05) {
-                last[1] = kwh;
-                last[2] = lit;
-            }
-        }
-        recompute();
-    }
-
-
-    /** 用遥测库最近 120km 的分段，把累计寄存器锚点补出来。 */
-    /**
-     * 油耗：直接用遥测库最近 50km 的分段算，**只算 distance>0 的分段**，
-     * 把停车怠速那段（有燃油、没里程）剔掉，否则停车吹空调会把每百公里顶到 28 L。
-     */
-
-    /** limit>0：最近 limit*0.1km；limit<0：整库。只统计 distance>0 的分段。 */
-    private static double[] telemWindow(android.database.sqlite.SQLiteDatabase db, int limit) {
-        android.database.Cursor c = null;
-        try {
-            String where = limit > 0
-                    ? "startMileage >= (select max(endMileage) from VehicleSegment) - " + limit + " and distance > 0"
-                    : "distance > 0";
-            c = db.rawQuery("select sum(distance), sum(fuelDelta), sum(electricNetDelta) "
-                    + "from VehicleSegment where " + where, null);
-            if (c.moveToFirst() && !c.isNull(0)) {
-                return new double[]{c.getDouble(0), c.getDouble(1), c.getDouble(2)};
-            }
-        } catch (Throwable t) {
-            ClusterDebug.e("CLUSTERLAB-TELEM", "窗口查询失败: " + t);
-        } finally {
-            try { if (c != null) c.close(); } catch (Throwable ignored) {}
-        }
-        return null;
-    }
-
-
-    private static void recompute() {
-        // 1.4.53：车机能读到就**不许再自算**（用户口径）。原生值新鲜时直接退出，
-        // 避免"读到 4.5、显示 4.6"这种自算覆盖。
-        if (!Double.isNaN(nFuelPHM) && nFuelPHM > 0.05 && nFuelPHM < 60) return;
-        if (SAMPLES.isEmpty() || curKm <= 0) return;
-        // 锚点里找窗口起点，差值用**当前读数**算 —— 读数一变数字就跟着变
-        // 0 = 累计口径：直接用车机自己的两个累计寄存器（总燃油 / 总里程）
-        if (windowKm <= 0) {
-            winKm = curKm;
-            setDisplay(lifeF, lifeE);
-            estimated = false;
-            computed = true;
-            if (!Double.isNaN(nFuelPHM)) totalPHM = nFuelPHM;
-            return;
-        }
-        double[] base = null;
-        for (int i = SAMPLES.size() - 1; i >= 0; i--) {
-            double[] s = SAMPLES.get(i);
-            if (curKm - s[0] <= windowKm) base = s;
-            else break;
-        }
-        if (base == null) base = SAMPLES.get(0);
-        double dk = curKm - base[0];
-        winKm = dk;
-        if (dk >= MIN_KM) {
-            double de = curKwh - base[1];
-            double df = curL - base[2];
-            if (de < 0) de = 0;      // 净回收
-            if (df < 0) df = 0;
-            double rawE = de / dk * 100.0;
-            double rawF = df / dk * 100.0;
-            double w = dk / (dk + PRIOR_KM);      // 窗口权重，随里程从 0 收敛到 1
-            setDisplay(rawF * w + lifeF * (1 - w), rawE * w + lifeE * (1 - w));
-            estimated = false;
-            computed = true;
-        } else if (!computed) {
-            // 还没跑起来（刚装/刚清历史）：先用生命周期均值顶一下
-            setDisplay(lifeF, lifeE);
-            estimated = true;
-        }
-        // dk 不足 0.3km 且已经算过：保持上一次的值，不用停车时的漂移去污染它
-        if (!Double.isNaN(nFuelPHM)) totalPHM = nFuelPHM;
-    }
-
-    /** 供远程调口径后立即生效（不阻塞，内部只是重算一次）。 */
-    public static void forceRecompute() {
-        try { recompute(); } catch (Throwable ignored) {}
-    }
-
-    private static void prune() {
-        if (SAMPLES.isEmpty()) return;
-        double newest = SAMPLES.get(SAMPLES.size() - 1)[0];
-        // 保留「窗口 + 20km」的历史，窗口可调到 200km 时也不至于算到边界外
-        double keep = Math.max(120.0, windowKm + 20.0);
-        while (SAMPLES.size() > 2 && SAMPLES.get(0)[0] < newest - keep) SAMPLES.remove(0);
-        while (SAMPLES.size() > 400) SAMPLES.remove(0);
-    }
-
-    private static void load() {
-        File f = new File(HIST);
-        if (!f.exists()) return;
-        BufferedReader br = null;
-        try {
-            br = new BufferedReader(new FileReader(f));
-            String line;
-            while ((line = br.readLine()) != null) {
-                String[] p = line.split(",");
-                if (p.length < 3) continue;
-                SAMPLES.add(new double[]{
-                        Double.parseDouble(p[0].trim()),
-                        Double.parseDouble(p[1].trim()),
-                        Double.parseDouble(p[2].trim())
-                });
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            try { if (br != null) br.close(); } catch (Throwable ignored) {}
-        }
-        recompute();
-    }
-
-    private static void save() {
-        try {
-            StringBuilder sb = new StringBuilder();
-            for (double[] s : SAMPLES) {
-                sb.append(String.format(java.util.Locale.US, "%.1f,%.1f,%.1f", s[0], s[1], s[2])).append('\n');
-            }
-            FileWriter w = new FileWriter(HIST);
-            w.write(sb.toString());
-            w.close();
-        } catch (Throwable ignored) {
-        }
-    }
-
-    /** 直接读迪加参数；∞ / 负数 / 失败都返回 -1。 */
-
-
-    /** 中文名 → 原生方法（1.4.18：不再请求任何第三方 App） */
-    private static double valD(String name) {
-        switch (name) {
-            case "总电耗": return nElecTotal;
-            case "总燃油消耗": return nFuelTotal;
-            case "里程值": return nMileage;
-            case "最近油耗": return nFuelPHM;
-            case "最近电耗": return nElecPHM;
-            default: return -1;
-        }
     }
 
 }

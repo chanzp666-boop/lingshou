@@ -136,6 +136,15 @@ object BydDirect {
 
     @Volatile private var listenerRegistered = false
     private val bound = java.util.HashMap<String, Pair<Any, Any>>()   // dev -> (device, listener)
+    private val adasBound = java.util.HashMap<String, Pair<Any, Any>>()
+
+    // 1.5.4.20 探针：只记录保电/云辇事件，不改显示。事件类型来自实车 logcat：
+    // charging 的 onSocSaveSwitchChanged、setting 的 938475528。
+    private const val SOC_SAVE_EVT = 1186988086
+    private const val SUSPENSION_EVT = 938475528
+
+    /** instrument 的 0/1 噪声事件：约 15 条/秒，无物理量语义，只回调不落盘。 */
+    private const val EVT_NOISE_315621436 = 315621436
 
     /**
      * 在 **App 进程内**注册 BYDAuto 监听（1.4.38，与迪友桌面同架构）。
@@ -163,6 +172,36 @@ object BydDirect {
             appendEvent(ctx, "typed " + TypedStatListener.attach(ctx))
             appendEvent(ctx, "typed " + TypedStatListener.attachTyre(ctx))
         }.onFailure { LsLog.w(TAG, "typed listener 注册失败: ${it.message}") }
+    }
+
+    /**
+     * 1.5.4.22：注册 charging / setting，保电/云辇走事件推送，不再 500ms 轮询 FID。
+     * 与原厂系统 App 同源：charging 的 onSocSaveSwitchChanged、setting 的 938475528。
+     * 与油耗开关无关；监听只更新 ADAS 两字段，不写事件文件。
+     */
+    @JvmStatic
+    @Synchronized
+    fun registerAdasListener(ctx: Context) {
+        if (!FeatureGate.card()) return
+        // 按设备检查成功与否：setting 曾因权限失败，不能因为 charging 成功就放弃重试。
+        for (dev in listOf("charging", "setting")) {
+            if (adasBound.containsKey(dev)) continue
+            runCatching { registerOne(ctx, dev, adasOnly = true) }
+                .onFailure { LsLog.w(TAG, "注册 ADAS $dev 监听失败: ${it.message}") }
+        }
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun unregisterAdasListener() {
+        for ((dev, pair) in adasBound) {
+            val (device, listener) = pair
+            runCatching {
+                val lIf = Class.forName("android.hardware.IBYDAutoListener")
+                device.javaClass.getMethod("unregisterListener", lIf).invoke(device, listener)
+            }.onFailure { LsLog.w(TAG, "反注册 ADAS $dev 监听失败: ${it.message}") }
+        }
+        adasBound.clear()
     }
 
     /**
@@ -214,20 +253,17 @@ object BydDirect {
         return sb.toString()
     }
 
-    private fun registerOne(ctx: Context, devShort: String) {
+    private fun registerOne(ctx: Context, devShort: String, adasOnly: Boolean = false) {
         try {
             if (!bypassHiddenApi()) {
                 LsLog.w(TAG, "注册监听失败：hidden API 豁免未成功")
                 return
             }
-            val cap = when (devShort) {
-                "statistic" -> "statistic.BYDAutoStatisticDevice"
-                "instrument" -> "instrument.BYDAutoInstrumentDevice"
-                "tyre" -> "tyre.BYDAutoTyreDevice"
-                else -> return
-            }
+            val cap = DEVICE_PKG[devShort] ?: return
             val devCls = Class.forName("android.hardware.bydauto.$cap")
-            val dev = devCls.getMethod("getInstance", Context::class.java).invoke(null, ctx)
+            // setting 的 getInstance 会做本地 BYDAUTO_SETTING_COMMON 断言；
+            // 与读路径一致改用 BydPermissionContext，服务端若仍按 uid 校验会在这里抛出来。
+            val dev = devCls.getMethod("getInstance", Context::class.java).invoke(null, BydPermissionContext(ctx))
             if (dev == null) { LsLog.w(TAG, "$devShort 实例为空"); return }
             val lIf = Class.forName("android.hardware.IBYDAutoListener")
             val handler = java.lang.reflect.InvocationHandler { _, m, args ->
@@ -238,18 +274,30 @@ object BydDirect {
                             val evT = ev.javaClass.getMethod("getEventType").invoke(ev) as Int
                             val v = ev.javaClass.getMethod("getValue").invoke(ev) as Int
                             val dv = ev.javaClass.getMethod("getDoubleValue").invoke(ev) as Double
-                            // 1.4.94/1.4.95: 按事件类型限速 —— 每个 eventType 每 5 秒最多记一条日志。
-                            // 原来 315621436 每 60ms 一条(值 0/1 交替)，23 秒就把 ls.log 冲掉 500 行，
-                            // 把 a11y 诊断全埋了；按类型限速后单类型最多 12 条/分钟。
-                            val nowMs = android.os.SystemClock.elapsedRealtime()
-                            val lastAt = LAST_EVT_AT.get(evT) ?: 0L
-                            if (nowMs - lastAt > 5_000L) {
-                                LAST_EVT_AT[evT] = nowMs
-                                LsLog.i(TAG, "EVT event=$evT value=$v dval=$dv")
+                            if (adasOnly) {
+                                if (evT == SOC_SAVE_EVT || evT == SUSPENSION_EVT) {
+                                    // 事件值已实测为 1/2，和 FID 同语义；不再回读 FID。
+                                    com.byd.ls.cluster.data.VehicleData.onAdasEvent(evT, v.toDouble())
+                                    LsLog.i(TAG, "ADAS $devShort event=$evT value=$v")
+                                }
+                            } else {
+                                // 1.4.94/1.4.95: 按事件类型限速 —— 每个 eventType 每 5 秒最多记一条日志。
+                                // 原来 315621436 每 60ms 一条(值 0/1 交替)，23 秒就把 ls.log 冲掉 500 行，
+                                // 把 a11y 诊断全埋了；按类型限速后单类型最多 12 条/分钟。
+                                val nowMs = android.os.SystemClock.elapsedRealtime()
+                                val lastAt = LAST_EVT_AT.get(evT) ?: 0L
+                                if (nowMs - lastAt > 5_000L) {
+                                    LAST_EVT_AT[evT] = nowMs
+                                    LsLog.i(TAG, "EVT event=$evT value=$v dval=$dv")
+                                }
+                                // 1.5.4.41：315621436 是 instrument 的 0/1 噪声（约 15 条/秒，
+                                // 实测占 native-events.log 的 90%），只保留内存回调、不落盘。
+                                if (evT != EVT_NOISE_315621436) {
+                                    appendEvent(ctx, "$devShort event=$evT value=$v dval=$dv")
+                                }
+                                // 1.4.52：回调即入内存（不靠日志尾巴，油耗事件 10 小时才 1 条）
+                                com.byd.ls.cluster.data.VehicleData.onNativeEvent(evT, v.toDouble(), dv)
                             }
-                            appendEvent(ctx, "$devShort event=$evT value=$v dval=$dv")
-                            // 1.4.52：回调即入内存（不靠日志尾巴，油耗事件 10 小时才 1 条）
-                            com.byd.ls.cluster.data.VehicleData.onNativeEvent(evT, v.toDouble(), dv)
                         }
                     }
                 }
@@ -264,13 +312,13 @@ object BydDirect {
             }
             val l = java.lang.reflect.Proxy.newProxyInstance(lIf.classLoader, arrayOf(lIf), handler)
             devCls.getMethod("registerListener", lIf).invoke(dev, l)
-            bound[devShort] = dev to l
+            if (adasOnly) adasBound[devShort] = dev to l else bound[devShort] = dev to l
             LsLog.i(TAG, "$devShort listener 已注册（App 进程内）")
-            appendEvent(ctx, "registered $devShort @${System.currentTimeMillis()}")
+            if (!adasOnly) appendEvent(ctx, "registered $devShort @${System.currentTimeMillis()}")
         } catch (t: Throwable) {
             val c = t.cause ?: t
             LsLog.w(TAG, "$devShort registerListener 失败：" + c.javaClass.simpleName + ": " + c.message)
-            appendEvent(ctx, "register $devShort ERR ${c.javaClass.simpleName}: ${c.message}")
+            if (!adasOnly) appendEvent(ctx, "register $devShort ERR ${c.javaClass.simpleName}: ${c.message}")
         }
     }
 
@@ -304,14 +352,6 @@ object BydDirect {
                 closeEventWriter()
                 trimEventLog(f)
             }
-        }
-    }
-
-    /** 进程进入后台/内存回收前调用，确保缓冲不留在用户态。 */
-    @JvmStatic
-    fun flushEventLog() {
-        synchronized(this) {
-            runCatching { evtWriter?.flush() }
         }
     }
 

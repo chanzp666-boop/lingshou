@@ -59,9 +59,20 @@ object AcHud {
         wm = ctx.applicationContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val ready = runCatching { Settings.canDrawOverlays(ctx.applicationContext) }.getOrDefault(false)
         Log.d(TAG, "init canDrawOverlays=$ready")
-        // 第一次手势才建视图会在主线程多花几十毫秒；提前建好，三指落下即可显示。
-        if (ready) handler.post { ensureViews() }
+        // 第一次手势才建视图/挂 Window 会在主线程多花时间；提前建好并挂上，
+        // 三指落下时只做 updateViewLayout + 显隐，不再等第一次 addView。
+        if (ready) handler.post { ensureViews(); warmAttach() }
         return ready
+    }
+
+    private fun warmAttach() {
+        if (attached) return
+        val manager = wm ?: return
+        val frame = root ?: return
+        frame.visibility = View.GONE
+        runCatching { manager.addView(frame, paramsFor(GestureEngine.Kind.WIND)) }
+            .onSuccess { attached = true }
+            .onFailure { Log.d(TAG, "warm attach failed") }
     }
 
     fun show(kind: GestureEngine.Kind, wind: Int, temp: Int) {

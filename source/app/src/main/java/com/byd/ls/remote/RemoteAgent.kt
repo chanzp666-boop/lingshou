@@ -9,7 +9,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.byd.ls.R
 import com.byd.ls.util.LsLog
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,7 +39,6 @@ class RemoteAgent : Service() {
     private var reconnectMs = 5_000L
     private var reconnectJob: Job? = null
     private var heartbeatJob: Job? = null
-    private var diagSlot: CompletableDeferred<Boolean>? = null
 
     override fun onCreate() {
         super.onCreate()

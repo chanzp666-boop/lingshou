@@ -16,6 +16,9 @@ import kotlinx.coroutines.launch
  * 只负责「定时触发」，具体读写策略全部收敛在 [A11yHealer] 里：
  * read-modify-write、直写/降级、定向 rebind、日志留痕。
  *
+ * 1.5.4.42：主进程内**唯一**的 a11y 判活/重绑入口。HealthMonitor 只做 60s 采样落盘，
+ * HeartbeatReceiver 只管 Guard/Daemon/卡片；外部救援层（:guard、native、sh 看门狗）不动。
+ *
  * 1.2.22 降 CPU：
  *  · 周期从 60s 放宽到 90s —— 稳态下 [A11yHealer] 会在最前面 3 行就短路返回，
  *    但要醒一次、读两次 settings；90s 只是让"被 ROM 回写"的最坏窗口从 60s 变 90s，

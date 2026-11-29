@@ -10,7 +10,7 @@ import java.io.File
  * NDK 双进程守护的 Java 层封装。
  *
  * native 侧（cpp/lsguard.cpp）从 App 进程 fork 出一个双 fork 脱离会话的原生守护进程，
- * 每 [CHECK_INTERVAL_SEC] 秒扫一次 /proc，只要发现 com.byd.ls 的任何进程都不在了，
+ * 每 [CHECK_INTERVAL_SEC] 秒扫一次 /proc，只要发现灵手主进程（comm=com.byd.ls）不在了，
  * 就用 `am start-foreground-service` 把主服务和守护服务拉回来；连续两轮拉不起来时
  * 再补一发 BOOT_COMPLETED 广播兜底。
  *

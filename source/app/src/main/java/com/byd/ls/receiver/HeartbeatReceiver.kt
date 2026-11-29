@@ -37,12 +37,11 @@ class HeartbeatReceiver : BroadcastReceiver() {
 
         if (!GesturePrefs.enabled) {
             // 1.5.3beta2：手势关了，但自愈/休眠唤醒链不能断。
-            // 不再 unschedule；只跳过手势服务，保留 Guard/Daemon/A11y/卡片自愈。
+            // 不再 unschedule；只跳过手势服务，保留 Guard/Daemon/卡片自愈。
             LsLog.i(TAG, "手势未开启，保留自愈心跳")
             GuardService.start(app)
             DaemonGuard.start(app)
             Thread {
-                runCatching { com.byd.ls.service.A11yHealer.healAsync(app, "heartbeat-idle") }
                 if (GesturePrefs.clusterEnabled) {
                     runCatching { com.byd.ls.service.ClusterCardKeeper.heal(app, "heartbeat-idle") }
                 }
@@ -81,10 +80,9 @@ class HeartbeatReceiver : BroadcastReceiver() {
         // 仪表卡片：alarm 是 ROM 清理进程后唯一还能叫醒我们的路径（真车实测：
         // 用户从最近任务划掉 App 时，系统连 cluster.TICK 闹钟一起清掉，只剩这条 5 分钟心跳）。
         // 所以卡片自愈也必须挂在这里，否则「卡片没了但进程不在」时永远没人补。
-        // 无障碍同理：休眠唤醒后绑定可能已经悬空，没有任何广播会告诉我们，
-        // 只有这条闹钟能定期把 dumpsys 重新看一遍并补绑。
+        // 无障碍不在这里做：主进程内统一由 AccessibilityWatchdog（60s）判活/重绑，
+        // 避免同周期两条梯子互相打断。
         Thread {
-            runCatching { com.byd.ls.service.A11yHealer.healAsync(app, "heartbeat") }
             if (GesturePrefs.clusterEnabled) {
                 runCatching { com.byd.ls.service.ClusterCardKeeper.heal(app, "heartbeat") }
             }

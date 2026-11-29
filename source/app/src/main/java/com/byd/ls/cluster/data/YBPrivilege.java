@@ -111,17 +111,6 @@ public final class YBPrivilege {
     }
 
     /** signature 级权限只有 pm grant 之后才会返回 GRANTED；悬浮窗走 appops，单独判断。 */
-    /** 给另一个包补一条运行时权限（只对 pm grant 允许的类型有效）。 */
-    private static void grantOther(String pkg, String perm) {
-        try {
-            String o = ClusterExec.exec("pm grant " + pkg + " " + perm, 8000);
-            if (o != null && o.trim().length() > 0) {
-                ClusterDebug.i(TAG, "pm grant " + pkg + " "
-                        + perm.substring(perm.lastIndexOf('.') + 1) + " -> " + o.trim());
-            }
-        } catch (Throwable ignored) {}
-    }
-
     public static boolean granted(Context ctx, String perm) {
         if (ctx == null || perm == null) return false;
         try {

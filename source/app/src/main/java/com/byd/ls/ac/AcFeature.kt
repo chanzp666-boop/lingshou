@@ -16,6 +16,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 三指空调功能层：ADB 通道 → 部署/拉起 shell 助手 → 读三指轨迹 → 写空调。
@@ -38,6 +40,7 @@ object AcFeature {
     private var reader: Thread? = null
     private var appCtx: Context? = null
     private val engine = GestureEngine()
+    private val applyMutex = Mutex()
     private var hudAxis: GestureEngine.Kind? = null
     private var tempSyncJob: Job? = null
 
@@ -185,8 +188,14 @@ object AcFeature {
                             continue
                         }
                         hudAxis = step.kind
-                        runCatching { runBlocking { AcController.apply(ctx, step.kind, step.dir) } }
+                        // 先亮 HUD，写空调串行放到 IO；写入慢时不再堵塞后续 S 采样。
                         AcHud.show(step.kind, AcController.windLevel, AcController.tempValue)
+                        scope.launch {
+                            applyMutex.withLock {
+                                runCatching { AcController.apply(ctx, step.kind, step.dir) }
+                                AcHud.show(step.kind, AcController.windLevel, AcController.tempValue)
+                            }
+                        }
                     }
                 }
             }

@@ -138,18 +138,14 @@ object A11yHealer {
     private const val DEBOUNCE_MS = 12_000L
     private const val OBSERVER_THROTTLE_MS = 3_000L
 
-    /** 移除与加回之间的等待：车机实测 1s 以上 AMS 才稳定重新 bind */
-    private const val REBIND_GAP_MS = 1_000L
     /** 每一轮重绑后等 bind 的时间 */
     private const val REBIND_WAIT_MS = 1_500L
     /** 定向重绑最多重试轮数 */
     private const val REBIND_ROUNDS = 2
     /** 跨进程重绑冷却：另一进程看到这个时间戳就不会抢着重绑 */
     private const val REBIND_COOLDOWN_MS = 10_000L
-    /** 硬重置 0→1 的冷却 */
+    /** 无损硬重置（补名单 + enabled=1 + 请求看门狗）的冷却 */
     private const val HARD_RESET_COOLDOWN_MS = 5 * 60_000L
-    /** 硬重置进行中的判据窗口：这段时间内谁都不许把 enabled 抢着置回 1 */
-    private const val HARD_RESET_WINDOW_MS = 15_000L
 
     /**
      * 深度恢复冷却。
@@ -160,8 +156,6 @@ object A11yHealer {
      */
     private const val DEEP_COOLDOWN_MS = 30_000L
 
-    /** 进程刚起来这段时间内禁止中断式恢复；冷启动 a11y 约 14s 自然绑上，60s 仍悬空说明真卡死，允许升级 */
-    private const val FORCE_KILL_GUARD_MS = 60_000L
     private const val KEY_DEEP_TS = "deep_recover_ts"
     private const val DEEP_PREFS = "a11y_deep"
 
@@ -178,24 +172,8 @@ object A11yHealer {
      * 落盘后：常规自愈直接跳过，不再写 settings、不再强启；
      * 只有用户手动点「一键启动 / 修复」才清标记并完整重试一次。
      */
-    /**
-     * 是否允许强制重启（force-stop + RESTART）。
-     *
-     * 1.4.6 起默认 **false**：实测在悬挂态下强启 4 次全部失败，只会杀进程、断特权通道。
-     * 换新车型排查时可临时置 true 复现旧行为。
-     */
-    private const val EXP_ALLOW_FORCE_RESTART = false
-
     private const val UNSUPPORTED_FILE = "a11y_unsupported.flag"
 
-    /**
-     * 半绑自愈：用**本地 APK 副本**重装自己（零流量）。
-     *
-     * 依据 docs/08 §10：本车 AMS 在服务进程被杀后不会清理 `mBindingServices`，
-     * 于是「Bound 段有我们、进程内 binder 不连、rebind/settings 重写/force-stop 全无效」。
-     * 实测唯一有效且不耗流量的是：把 /data/app 里现成的 base.apk 复制到 /data/local/tmp，
-     * 再 `pm install -r -d` 重装同版本——PackageManager 的包变更会让 AMS 重建绑定。
-     */
     /**
      * 1.4.87（对齐迪加）：名单里**只追加自己**，绝不删除。
      * 旧实现「移除 2 秒再加回」会把 AMS 刚建立的绑定打断，是半绑的直接原因。
@@ -224,47 +202,6 @@ object A11yHealer {
         LsLog.e(TAG, "A11Y_REBIND remove-add 读回校验 verified=" + verified
             + (if (verified) "" else " out=" + (out?.stdout ?: "null").take(160)))
         return verified
-    }
-
-    suspend fun rebindAddOnlyDeprecated(ctx: Context): Boolean {
-        if (!ShellManager.isPrivileged()) return false
-        val full = readEnabled(ctx)
-        if (A11yList.contains(full)) {
-            runCatching { ShellManager.exec(ctx, RESTART_BC, 8_000) }
-            return true
-        }
-        val merged = A11yList.merge(full)
-        val cmd = "settings put secure enabled_accessibility_services '" + merged + "'; sleep 1; " + RESTART_BC
-        runCatching { ShellManager.exec(ctx, cmd, 12_000) }
-        return true
-    }
-
-    suspend fun selfReinstallIfHalfBound(ctx: Context): String {
-        if (!isMainProcess()) return "跳过（非主进程）"
-        if (!ShellManager.isPrivileged()) return "跳过（无 shell 通道）"
-        if (isBound()) return "已绑定"
-        val bound = runCatching { dumpsysBound(ctx) }.getOrNull()
-        if (bound != true) return "跳过（AMS 侧没有 Bound 记录，不属半绑）"
-        val f = java.io.File(ctx.filesDir, "a11y_selfreinstall.ts")
-        val now = System.currentTimeMillis()
-        // 10 分钟冷却：重装会杀进程，不能反复来
-        if (f.exists() && now - f.lastModified() < 600_000L) return "跳过（10 分钟内已重装过）"
-        runCatching { f.writeText(now.toString()) }
-
-        val base = runCatching {
-            ctx.packageManager.getApplicationInfo(ctx.packageName, 0).sourceDir
-        }.getOrNull() ?: return "跳过（拿不到 base.apk 路径）"
-        val tmp = "/data/local/tmp/ls-self.apk"
-        val cp = ShellManager.exec(ctx, "cp $base $tmp", 20_000L)
-        if (!cp.success) return "跳过（复制 base.apk 失败：" + cp.stdout.take(60) + "）"
-
-        // 与远程更新同一条经验：日志写 /data/local/tmp；装完 sleep 8 再广播拉起
-        val script = "pm install -r -d $tmp > /data/local/tmp/ls-self-install.log 2>&1; " +
-            "sleep 8; am broadcast -a com.byd.ls.action.RESTART -p com.byd.ls -f 0x20"
-        ShellManager.exec(ctx, script, 90_000L)
-        LsLog.w(TAG, "半绑自愈：已下发本地自重装（$base → $tmp）")
-        RemoteAuditLog(ctx, "半绑自愈：本地自重装已下发")
-        return "已下发本地自重装（零流量）"
     }
 
     fun unsupportedFile(ctx: Context) = java.io.File(ctx.filesDir, UNSUPPORTED_FILE)
@@ -300,16 +237,10 @@ object A11yHealer {
     // 1.4.93: 休眠唤醒(STR resume)识别与「逼 AMS 重评」参数
     private const val WAKE_PREFS = "a11y_wake"
     private const val KEY_WAKE_DELTA = "wake_delta"
-    private const val KEY_FLIP_TS = "flip_ts"
-    private const val FLIP_COOLDOWN_MS = 90_000L
-    private const val KEY_STALE_CLEAN_TS = "stale_clean_ts"
     // 1.5.0-beta5：看门狗硬恢复请求限流。beta4 现场 22:48:36、22:49:23 连续两次
     // force-stop，间隔仅 47 秒；App 侧先按 10 分钟冷却挡住重复请求。
     private const val KEY_WD_REQ_TS = "wd_req_ts"
     private const val WD_REQ_COOLDOWN_MS = 10 * 60_000L
-    // 1.4.97: 5 分钟 -> 2 分钟。实车 23:05 那次 RECOVER 就是被 5 分钟冷却挡下的
-    // (日志: A11Y_STALE_CLEAN 冷却中, 跳过)；第一档已改成只停服务不杀进程, 代价低, 冷却可以短。
-    private const val STALE_COOLDOWN_MS = 2 * 60_000L
 
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -388,115 +319,6 @@ object A11yHealer {
         return false
     }
 
-    /**
-     * 1.4.93: 唤醒后「逼 AMS 重建 ServiceRecord」。
-     *
-     * 背景(交接包 docs/13 10/12 节): 本车休眠唤醒后是 dumpsysBound=true / inProcess=false / hanging=true,
-     * disableSelf() 与「名单移除-加回」都无效。AMS 只在 settings 的值真实变化时才重新评估,
-     * 所以这里把 accessibility_enabled 做一次 1-0-1 翻转, 并把名单同时去/回一遍。
-     *
-     * 约束: 唤醒后只赌一次(冷却 90s); 整段丢给 nohup+setsid, 避免被自己的写操作打断。
-     */
-    fun forceReevaluateAsync(ctx: Context, reason: String) {
-        CoroutineScope(Dispatchers.IO).launch { forceReevaluateNow(ctx.applicationContext, reason) }
-    }
-
-    private suspend fun forceReevaluateNow(app: Context, reason: String) {
-        if (!isMainProcess()) return
-        val sp = app.getSharedPreferences(WAKE_PREFS, Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        val last = sp.getLong(KEY_FLIP_TS, 0L)
-        if (now - last < FLIP_COOLDOWN_MS) {
-            LsLog.i(TAG, "A11Y_FORCE_FLIP 冷却中(<" + (FLIP_COOLDOWN_MS / 1000) + "s), 跳过")
-            return
-        }
-        if (!ShellManager.isPrivileged()) {
-            LsLog.w(TAG, "A11Y_FORCE_FLIP 跳过(无 shell 通道)")
-            return
-        }
-        val full = readEnabled(app)
-        if (!A11yList.contains(full)) {
-            LsLog.w(TAG, "A11Y_FORCE_FLIP 跳过(名单缺本服务)")
-            return
-        }
-        val without = A11yList.without(full)
-        sp.edit().putLong(KEY_FLIP_TS, now).apply()
-        val q = String(charArrayOf(34.toChar()))
-        val script = "settings put secure accessibility_enabled 0; sleep 1; " +
-            "settings put secure enabled_accessibility_services " + q + without + q + "; sleep 1; " +
-            "settings put secure enabled_accessibility_services " + q + full + q + "; sleep 1; " +
-            "settings put secure accessibility_enabled 1; sleep 1; " + RESTART_BC
-        val cmd = "nohup setsid sh -c " + String(charArrayOf(39.toChar())) + script + String(charArrayOf(39.toChar())) + " >/dev/null 2>&1 &"
-        LsLog.w(TAG, "A11Y_FORCE_FLIP[" + reason + "]: accessibility_enabled 1-0-1 + 名单去/回(逼 AMS 重评)")
-        runCatching { ShellManager.exec(app, cmd, 8_000) }
-    }
-
-    /**
-     * 1.4.94: 查 AMS 里我们 a11y 服务的连接记录是否「死连接/重复连接」。
-     *
-     * 依据(2026-11-10 22:3x 实车): 休眠唤醒后 dumpsys activity services 里出现
-     *   ConnectionRecord{... DEAD com.byd.ls/.service.LsAccessibilityService}
-     * 外加两条重复连接(client 全是 system), 于是 dumpsys accessibility 把我们永远挂在
-     * Binding services 里: 条目在、开关开、进程活, 但 onServiceConnected 永远不来。
-     */
-    private suspend fun hasStaleA11yRecords(app: Context): Pair<Boolean, String> {
-        val r = runCatching { ShellManager.exec(app, "dumpsys activity services com.byd.ls", 8_000L) }.getOrNull()
-            ?: return false to "no-shell"
-        val lines = r.stdout.lineSequence()
-            .filter { it.contains("ConnectionRecord") && it.contains("LsAccessibilityService") }
-            .toList()
-        val dead = lines.count { it.contains("DEAD") }
-        return (dead > 0 || lines.size > 1) to ("dead=" + dead + " conns=" + lines.size)
-    }
-
-    /**
-     * 1.4.94: 清掉死连接 —— force-stop 自身(会清 ServiceRecord) -> 8s -> RESTART 广播拉起。
-     *
-     * 这是 2026-11-10 22:36 实车验证过的唯一有效手段(清理后 12 秒内 verdict 回 ok)。
-     * 与 1.4.92「不再无条件 force-stop」不冲突: 只有「悬挂 + 真检测到 DEAD/重复连接」才执行,
-     * 且每 5 分钟最多一次。
-     */
-    private suspend fun cleanStaleNow(app: Context, reason: String) {
-        if (!isMainProcess()) return
-        if (LsAccessibilityService.isBinderConnected()) return
-        val sp = app.getSharedPreferences(WAKE_PREFS, Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        if (now - sp.getLong(KEY_STALE_CLEAN_TS, 0L) < STALE_COOLDOWN_MS) {
-            LsLog.i(TAG, "A11Y_STALE_CLEAN 冷却中, 跳过")
-            return
-        }
-        if (!ShellManager.isPrivileged()) {
-            LsLog.w(TAG, "A11Y_STALE_CLEAN 跳过(无 shell 通道)")
-            return
-        }
-        val (stale, detail) = hasStaleA11yRecords(app)
-        if (!stale) {
-            LsLog.i(TAG, "A11Y_STALE 无死连接(" + detail + "), 不清理")
-            return
-        }
-        sp.edit().putLong(KEY_STALE_CLEAN_TS, now).apply()
-
-        // 第一档(1.4.96)：只停服务实例, 不杀进程 —— 不碰 adblib 通道, 不制造新死连接。
-        LsLog.w(TAG, "A11Y_STALE_CLEAN[" + reason + "] 死/重复连接(" + detail + ") -> 先 am stopservice 停服务")
-        runCatching { ShellManager.exec(app, "am stopservice -n com.byd.ls/com.byd.ls.service.LsAccessibilityService", 6_000L) }
-        runCatching { ShellManager.exec(app, RESTART_BC, 6_000L) }
-        delay(6_000L)
-        if (LsAccessibilityService.isBinderConnected()) {
-            LsLog.i(TAG, "A11Y_STALE_CLEAN 停服务后已重新绑定")
-            return
-        }
-
-        // 1.4.101：**把硬恢复交给 shell 看门狗**（UID 2000，独立进程）执行。
-        // 原因（2026-11-11 00:4x 实车）：App 自己用 adblib 跑「force-stop 自己」时，
-        // 杀进程会掐掉 adblib socket，adbd 对整个会话发 SIGHUP → 后半段 RESTART 广播根本没跑，
-        // 于是"每次都只完成了自杀"（1.4.94–1.4.99 的自动恢复全栽在这）。
-        // 手动两段式（force-stop → 8s → 广播）实测 10 秒内回 ok；这里只负责写请求文件。
-        LsLog.w(TAG, "A11Y_WD_REQ 停服务仍未绑定，请求 shell 看门狗执行硬恢复")
-        if (!requestWatchdogHardRecover(app, now, reason)) {
-            LsLog.w(TAG, "A11Y_WD_REQ 写入失败或被限流")
-        }
-    }
-
     @Volatile private var wakeTriedThisRun = false
 
     /**
@@ -531,6 +353,12 @@ object A11yHealer {
      *  · 看门狗已在 resume 时主动做这件事（1.4.102），这里只是兜底：万一它没醒/没动手。
      */
     fun wakeRecoveryAsync(ctx: Context, reason: String) {
+        // 1.5.4.33：binder 已连 = 没有需要恢复的东西，不再向看门狗发硬恢复请求
+        // （原来只看「本进程是否请求过」，绑得好好的亮屏也会触发一次 force-stop 级恢复）。
+        if (LsAccessibilityService.isBinderConnected()) {
+            LsLog.i(TAG, "A11Y_RECOVER[$reason] a11y 已绑定，跳过")
+            return
+        }
         synchronized(this) {
             if (wakeTriedThisRun) {
                 LsLog.i(TAG, "A11Y_RECOVER[" + reason + "] 本进程已请求过，跳过")
@@ -634,21 +462,7 @@ object A11yHealer {
 
         // 1.4.87：这里不再立刻重绑，交给 watchdog（60s × 连续 3 次）
         LsLog.w(TAG, "进程重启 30s 后 a11y 仍脱绑 —— 交给 watchdog 三动作，不再立刻重绑")
-        // 1.4.93: 先做一次「值真翻转」逼 AMS 重建 ServiceRecord(本车唯一还没试过的手段)
         wakeRecoveryAsync(ctx, "process-restart-30s")
-        if (true) return
-        val r = rebind(ctx, 1, "stale", force = true)
-        if (r.ok) {
-            LsLog.i(TAG, "定向重绑后 a11y 已恢复（${r.detail}）")
-            onA11yConnected(ctx)
-            return
-        }
-        val hanging = dumpsysStuck(ctx)
-        LsLog.w(TAG, "定向重绑后仍未绑定（${r.detail}），悬空=$hanging")
-        if (hardResetStuckBinding(ctx)) return
-        // 硬重置也无效（AMS 既不 Bound 也不再发 bind）：只能让包重新被系统拉起
-        val deep = deepRecover(ctx, "stale")
-        LsLog.w(TAG, "深度恢复：$deep")
     }
 
     /**
@@ -671,16 +485,15 @@ object A11yHealer {
 
     private fun hardResetFile(ctx: Context) = java.io.File(ctx.filesDir, "a11y_hard_reset.ts")
 
-    /** 硬重置是否处在 0→1 的中间态；这段时间里别把 enabled 抢着置回 1 */
-    private fun hardResetInFlight(ctx: Context): Boolean {
-        val f = hardResetFile(ctx)
-        return f.exists() && System.currentTimeMillis() - f.lastModified() < HARD_RESET_WINDOW_MS
-    }
-
     /**
      * 系统 dumpsys 的 Binding services 里已经有灵手，但主进程就是收不到
-     * onServiceConnected：这是 binding 卡死，remove/add 清不掉，只能做一次
-     * accessibility_enabled 0→1 硬重置。5 分钟文件冷却，绝不反复。
+     * onServiceConnected：这是 binding 卡死。
+     *
+     * 1.5.4.33 起只做无损动作：缺自己才补写名单 + enabled 置 1，仍不绑就把硬恢复请求
+     * 交给 uid 2000 看门狗（10 分钟冷却）。不再做 accessibility_enabled 0→1 翻转、
+     * 不再先摘自己：0→1 是整机开关，会把迪加方控/迪友/ClusterLab 的无障碍一起断开
+     * 再重连（用户已确认「迪友桌面偶尔丢无障碍、卸载灵手后正常」）；半绑态下摘/回
+     * 实测也无效（CHANGELOG 1.4.88/1.4.91/1.4.92）。5 分钟文件冷却，绝不反复。
      */
     private suspend fun hardResetStuckBinding(ctx: Context): Boolean {
         if (!canWriteSecureSettings(ctx) && !ShellManager.isPrivileged()) return false
@@ -693,16 +506,16 @@ object A11yHealer {
         runCatching { f.writeText(now.toString()); f.setLastModified(now) }
 
         val raw = readEnabled(ctx)
-        LsLog.w(TAG, "Binding services 有灵手但主进程未连接：执行一次硬重置（0→1）")
-        writeServices(ctx, A11yList.without(raw))
-        writeFlag(ctx, 0)
-        delay(1_500L)
+        LsLog.w(TAG, "Binding services 有灵手但主进程未连接：执行一次无损重置（不翻转全局开关）")
+        if (!A11yList.contains(raw)) writeServices(ctx, A11yList.merge(raw))
         writeFlag(ctx, 1)
-        delay(1_000L)
-        writeServices(ctx, if (A11yList.contains(raw)) raw else A11yList.merge(raw))
-        val ok = waitBound(8_000L)
-        LsLog.i(TAG, "硬重置结果: bound=$ok")
-        if (ok) onA11yConnected(ctx)
+        val ok = waitBound(3_000L)
+        LsLog.i(TAG, "无损重置结果: bound=$ok")
+        if (ok) {
+            onA11yConnected(ctx)
+        } else {
+            requestWatchdogHardRecover(ctx, now, "binding-stuck")
+        }
         return ok
     }
 
@@ -857,7 +670,6 @@ object A11yHealer {
         lastRawSeen = rawBefore
         val before = A11yList.parse(rawBefore)
         val had = before.contains(A11yList.COMPONENT)
-        val resetting = hardResetInFlight(ctx)
 
         // 守门员：名单里没有灵手才补写。名单里已有灵手时再写同值毫无意义——
         // AMS 收到通知后发现值没变，既不重新评估绑定，还会把另一个进程的 observer
@@ -865,18 +677,16 @@ object A11yHealer {
         var write = WriteOutcome(true, false)
         if (!had) {
             write = writeEnabled(ctx, A11yList.merge(rawBefore))
-        } else if (readEnabledFlag(ctx) != 1 && !resetting) {
-            write = writeEnabled(ctx, rawBefore)
         } else if (readEnabledFlag(ctx) != 1) {
-            LsLog.i(TAG, "硬重置进行中，跳过 enabled 补写")
+            write = writeEnabled(ctx, rawBefore)
         }
 
         var bound = if (had) isBound() else waitBound(1_500L)
 
-        // 名单在、enabled=1，却既不在 Bound 也不在 Binding：只有让 AMS 看到值真实
-        // 变化（移除→加回）才会重新 bind。冷却与跨进程互斥都在 rebind 里。
+        // 名单在、enabled=1，却既不在 Bound 也不在 Binding：本车只有让包重新被系统拉起才会恢复。
+        // 冷却与跨进程互斥都在 rebind 里。
         var deepNote: String? = null
-        val rebindNote: String? = if (had && !bound && !resetting && readEnabledFlag(ctx) == 1) {
+        val rebindNote: String? = if (had && !bound && readEnabledFlag(ctx) == 1) {
             // 悬空态（Binding 段有自己、Bound 段没有）：真车实测 remove→add 写 settings 无效，
             // 直接走深度恢复，省掉一轮注定失败的写入与等待。
             if (dumpsysStuck(ctx)) {
@@ -958,14 +768,11 @@ object A11yHealer {
     private fun rebindSlotFile(ctx: Context) = java.io.File(ctx.filesDir, "a11y_rebind.lock")
 
     /**
-     * 重绑状态机：移除自己 → 写入 → 等 1s → 精确加回 → 写入 → 校验绑定，最多 [rounds] 轮。
+     * 重绑状态机：名单缺自己 → 补写 → 校验绑定，最多 [rounds] 轮。
      *
-     * 为什么必须 remove 再 add：写同值时 SettingsProvider 照样 notifyChange，AMS 比
-     * 较后发现 enabled_accessibility_services 没变化，直接跳过整段重新绑定逻辑；只有
-     * 值真的从「含本服务」变成「不含」再变回来，它才会 unbind → bind。
-     *
-     * 加回时写的是移除前的原始字符串，不是 merge 结果：merge 会把本服务挪到末尾，
-     * 既打乱别人服务的顺序，又制造一次没必要的名单变化。
+     * 1.5.4.33 起不再「移除自己 → 加回」：写同值时 AMS 虽然不会重新绑定，但摘/回是对
+     * 共享名单的 read-modify-write，会与迪加 b1 的写回互相覆盖（迪友桌面偶发丢无障碍），
+     * 且半绑态下实测无效。名单已有自己时直接返回，交给 [deepRecover] / 看门狗。
      */
     private suspend fun rebind(
         ctx: Context,
@@ -999,16 +806,11 @@ object A11yHealer {
         for (round in 1..rounds) {
             val base = readEnabled(ctx)
             if (A11yList.contains(base)) {
-                LsLog.i(TAG, "重绑第${round}轮：移除本服务→加回")
-                if (!writeEnabled(ctx, A11yList.without(base)).ok) {
-                    return RebindOutcome(false, "移除写入失败")
-                }
-                delay(REBIND_GAP_MS)
-                if (!writeEnabled(ctx, base).ok) {
-                    // 加不回去等于把用户的无障碍彻底弄丢，比不修更糟：立刻补一次
-                    LsLog.e(TAG, "重绑加回失败，补写一次防止名单丢失本服务")
-                    writeEnabled(ctx, A11yList.merge(base))
-                }
+                // 1.5.4.33：自动路径不再「移除→加回」。摘/回是对共享名单的 read-modify-write，
+                // 会与迪加 b1 的写回互相覆盖（迪友桌面偶发丢无障碍的来源之一）；
+                // 半绑态下摘/回实测也无效（1.4.91/1.4.92）。名单已有自己时不写 settings，
+                // 交给 deepRecover / uid 2000 看门狗。
+                return RebindOutcome(false, "名单已含本服务（自动路径不摘除）")
             } else {
                 // 名单里本来就没本服务：这次写入本身就是值变化，AMS 会重新评估
                 LsLog.i(TAG, "重绑第${round}轮：名单缺本服务，直接补写")
@@ -1335,33 +1137,6 @@ object A11yHealer {
         Application.getProcessName() == A11yList.PKG
     } catch (_: Throwable) { true }
 
-    /** pm grant 是否已生效（用于界面展示真实通道） */
-    /**
-     * dumpsys accessibility 的**分段判定**。
-     *
-     * 1.2.34 踩过的坑：用全文 contains 判"已绑定"，而 `Binding services` 段里同样会出现本服务名，
-     * 于是"正在绑但没绑上"被判成了"已绑定"——正是我们要消灭的假绿。
-     * 这里只切出 Bound services 段，到下一个字段为止。
-     */
-    fun boundSectionHas(dumpsys: String, needle: String = "LsAccessibilityService"): Boolean {
-        if (!dumpsys.contains("Bound services")) return false
-        val sec = dumpsys.substringAfter("Bound services").substringBefore("Enabled services")
-        return sec.contains(needle)
-    }
-
-    fun bindingSectionHas(dumpsys: String, needle: String = "LsAccessibilityService"): Boolean {
-        if (!dumpsys.contains("Binding services")) return false
-        val sec = dumpsys.substringAfter("Binding services").substringBefore("Enabled services")
-        return sec.contains(needle)
-    }
-
-    /**
-     * Binding 悬空的救命动作：force-stop + RESTART（脱离执行）。
-     *
-     * 2026-11-06 在真车上验证：这是唯一能把"名单有、Bound 段没有"救回来的动作；
-     * 1.2.26 把它降级掉之后，现场就变成"永久掉线"。
-     * 10 分钟冷却，避免来回杀进程。
-     */
     /**
      * 用 shell 侧 sed 只取"Bound 段 / Binding 段里的本服务计数"。
      *
@@ -1391,63 +1166,6 @@ object A11yHealer {
         val ok = writeEnabled(ctx, A11yList.merge(cur)).ok
         LsLog.w(TAG, "发现中断残留的重绑备份，已补回名单: ok=" + ok)
         return if (ok) "已恢复" else "恢复失败"
-    }
-
-    suspend fun forceRestartIfAllowed(ctx: Context): String {
-        if (!isMainProcess()) return "跳过（非主进程）"
-        if (!ShellManager.isPrivileged()) return "跳过（无 shell 通道）"
-        // 【1.4.6】已判定该车机不绑第三方无障碍 → 永不强启。
-        // 实测（docs/08）：悬挂态下 force-stop + RESTART 连续 4 次都救不回来，
-        // 却会杀进程、断特权通道（连续两条 shell.exec 就 exit=-1），属于纯自伤。
-        // 1.4.88：同上，标记不再阻断
-
-        val f = java.io.File(ctx.filesDir, "a11y_hardrestart.ts")
-        val now = System.currentTimeMillis()
-        // 冷却从 10 分钟收到 90 秒：真车实测「半绑」会持续好几分钟，10 分钟冷却意味着
-        // 第一次强启被跳过之后就再也不救（01:23–01:25 现场就是这么废掉的）。
-        if (f.exists() && now - f.lastModified() < 300_000L) {
-            return "跳过（5 分钟内已强启过一次）"
-        }
-        runCatching { f.writeText(now.toString()) }
-
-        // 第一档：无损重绑（把 settings 里的自己摘掉再写回，逼 AMS 重新评估）。
-        // docs/08 的 E9 表明它对「悬挂态」通常无效，但它不伤进程、不断通道，所以先试。
-        val rebound = runCatching { rebind(ctx, 1, "forceRestart-pre", force = true) }
-            .getOrElse { RebindOutcome(false, "异常:" + it.message) }
-        if (rebound.ok && waitBound(2_500L)) {
-            LsLog.w(TAG, "强启前置重绑成功，跳过 force-stop")
-            RemoteAuditLog(ctx, "forceRestart 前置重绑已恢复")
-            return "重绑后已恢复（未强启）"
-        }
-
-        // 【1.4.6 行为变更】不再 force-stop：直接落「已知不支持」标记，后续交给用户手动修复。
-        // 1.4.89：失败**不再**落 unsupported 标记（那会让自愈永久锁死）
-        LsLog.e(TAG, "重绑失败（不落标记）: " + rebound.detail)
-        RemoteAuditLog(ctx, "forceRestart 改为标记不支持：" + rebound.detail.take(120))
-        return "已标记「该车机不绑第三方无障碍」（不再强启）：" + rebound.detail
-    }
-
-    /**
-     * 历史强启脚本（force-stop + RESTART），1.4.6 起默认不再调用。
-     * 换车型排查时如需临时启用，把 [EXP_ALLOW_FORCE_RESTART] 置 true 并在
-     * [forceRestartIfAllowed] 里调用本函数。
-     */
-    private suspend fun forceStopAndRestart(ctx: Context) {
-        val script = "sleep 1; am force-stop com.byd.ls; sleep 10; " +
-            "am broadcast -a com.byd.ls.action.RESTART -p com.byd.ls -f 0x20"
-        val cmd = "nohup setsid sh -c '" + script + "' >/dev/null 2>&1 &"
-        runCatching { ShellManager.exec(ctx, cmd, 8_000L) }
-        LsLog.w(TAG, "Binding 悬空：执行 force-stop + RESTART（脱离执行）")
-        RemoteAuditLog(ctx, "forceRestart 已下发")
-    }
-
-    /** 审计写在 remote 包里；这里用反射式弱依赖，避免 service 包反向依赖 remote 包 */
-    private fun RemoteAuditLog(ctx: Context, msg: String) {
-        runCatching {
-            Class.forName("com.byd.ls.remote.RemoteAudit")
-                .getMethod("log", Context::class.java, String::class.java)
-                .invoke(null, ctx, msg)
-        }
     }
 
     fun canWriteSecureSettings(ctx: Context): Boolean = try {

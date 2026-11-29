@@ -53,6 +53,14 @@ public class MediaListener extends NotificationListenerService {
 
     /** 1.5.3beta2：音乐卡片关闭时，监听器不刷新、不写心跳、不处理通知。 */
     private static volatile boolean featureOn = true;
+    /** 1.5.4.33：requestUnbind(ComponentName) 是 API 34 的静态方法，Android 10 上 NoSuchMethodError 被静默吞掉，
+     *  导致关音乐不生效；改用 API 24 的实例方法 requestUnbind()，所以保留当前实例。 */
+    private static volatile MediaListener sInstance = null;
+
+    private static void unbindSelf() {
+        MediaListener l = sInstance;
+        if (l != null) l.requestUnbind();
+    }
 
     public static void setFeatureEnabled(boolean on) {
         if (!on) LyricLoader.cancel();
@@ -62,9 +70,7 @@ public class MediaListener extends NotificationListenerService {
             requestRebindNow();
         } else {
             connected = false;
-            try {
-                requestUnbind(new ComponentName(Card.PKG, MediaListener.class.getName()));
-            } catch (Throwable ignored) {}
+            unbindSelf();
         }
         ClusterDebug.e("CLUSTERLAB-MEDIA", "音乐功能: " + (on ? "开" : "关"));
     }
@@ -80,6 +86,7 @@ public class MediaListener extends NotificationListenerService {
     private HandlerThread workerThread;
     private Handler worker;
     private long lastDumpAt = 0L;
+    private long lastSessionLogAt = 0L;
     private String lastHeartbeatState = "";
 
     private final Runnable loop = new Runnable() {
@@ -132,12 +139,11 @@ public class MediaListener extends NotificationListenerService {
     }
 
     @Override public void onListenerConnected() {
+        sInstance = this;
         if (!featureOn) {
             connected = false;
             stopWorker();
-            try {
-                requestUnbind(new ComponentName(Card.PKG, MediaListener.class.getName()));
-            } catch (Throwable ignored) {}
+            unbindSelf();
             return;
         }
         connected = true;
@@ -158,12 +164,14 @@ public class MediaListener extends NotificationListenerService {
     }
 
     @Override public void onListenerDisconnected() {
+        sInstance = null;
         connected = false;
         stopWorker();
         ClusterDebug.e("CLUSTERLAB-MEDIA", "onListenerDisconnected");
     }
 
     @Override public void onDestroy() {
+        sInstance = null;
         connected = false;
         stopWorker();
         super.onDestroy();
@@ -220,6 +228,8 @@ public class MediaListener extends NotificationListenerService {
 
     @Override public void onNotificationPosted(StatusBarNotification sbn) {
         if (!featureOn) return;
+        String pkg = sbn.getPackageName();
+        if (!MusicPackages.isMusic(pkg)) return;
         try {
             Notification n = sbn.getNotification();
             if (n == null) return;
@@ -247,7 +257,7 @@ public class MediaListener extends NotificationListenerService {
             if (bmp != null) fbArt = bmp;
             fbAt = android.os.SystemClock.elapsedRealtime();
             if (titleChanged) requestRefreshNow();
-            ClusterDebug.e("CLUSTERLAB-MEDIA", "notif fallback pkg=" + sbn.getPackageName()
+            ClusterDebug.e("CLUSTERLAB-MEDIA", "notif fallback pkg=" + pkg
                     + " t=" + t + " s=" + s + " art=" + (bmp != null));
         } catch (Throwable t) {
             ClusterDebug.e("CLUSTERLAB-MEDIA", "onNotificationPosted err " + t);
@@ -275,6 +285,7 @@ public class MediaListener extends NotificationListenerService {
 
         MediaController best = null;
         for (MediaController c : list) {
+            if (!MusicPackages.isMusic(c.getPackageName())) continue;
             PlaybackState st = c.getPlaybackState();
             MediaMetadata md = c.getMetadata();
             if (st != null && st.getState() == PlaybackState.STATE_PLAYING && md != null
@@ -285,6 +296,7 @@ public class MediaListener extends NotificationListenerService {
         }
         if (best == null) {
             for (MediaController c : list) {
+                if (!MusicPackages.isMusic(c.getPackageName())) continue;
                 MediaMetadata md = c.getMetadata();
                 if (md != null && md.getText(MediaMetadata.METADATA_KEY_TITLE) != null) { best = c; break; }
             }
@@ -343,6 +355,12 @@ public class MediaListener extends NotificationListenerService {
         }
 
         lastMetaAt = android.os.SystemClock.elapsedRealtime();
+        long nowLog = lastMetaAt;
+        if (nowLog - lastSessionLogAt >= 30000L) {
+            lastSessionLogAt = nowLog;
+            ClusterDebug.e("CLUSTERLAB-MEDIA", "session pkg=" + best.getPackageName()
+                    + " t=" + t + " playing=" + pl);
+        }
         if (!t.equals(title) || !a.equals(artist)) LyricLoader.reset();
         boolean changed = !t.equals(title) || !a.equals(artist) || !al.equals(album)
                 || artChanged || pl != playing || fromNotification;

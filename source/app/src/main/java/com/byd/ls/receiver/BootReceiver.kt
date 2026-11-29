@@ -14,7 +14,6 @@ import com.byd.ls.service.BootJobService
 import com.byd.ls.service.ClusterCardKeeper
 import com.byd.ls.service.GlobalGestureService
 import com.byd.ls.service.GuardService
-import com.byd.ls.shell.AdbAutoAuth
 import com.byd.ls.shell.AdbManager
 import com.byd.ls.shell.PrivilegeBootstrap
 import com.byd.ls.shell.ShellManager
@@ -64,9 +63,16 @@ class BootReceiver : BroadcastReceiver() {
         LsLog.enabled = GesturePrefs.logEnabled
         LsLog.i(TAG, "收到广播 $action")
 
-        // TICK 是 15s 心跳，正常时不再每轮写 boot.log；只在异常/自愈时落盘。
+        // TICK 是 15s/30s 链式心跳，正常时不再每轮写 boot.log；只在异常/自愈时落盘。
         if (action != ACTION_CLUSTER_TICK) {
             writeBootLog(app, "action=$action enabled=${GesturePrefs.enabled} grantDone=${GesturePrefs.grantDone}")
+        }
+
+        // 开机/亮屏补快速窗口；TICK 间隔异常变长说明刚休眠过，也补一次。
+        if (action == ACTION_CLUSTER_TICK) {
+            runCatching { com.byd.ls.cluster.service.AlarmKeeper.noteTick() }
+        } else {
+            runCatching { com.byd.ls.cluster.service.AlarmKeeper.noteWakeOrBoot() }
         }
 
         // 这台车机熄火是休眠不是断电（实测 uptime 连续累加，BOOT_COMPLETED 永远不来），
@@ -91,18 +97,24 @@ class BootReceiver : BroadcastReceiver() {
             // 1.5.3beta2：手势关了，自愈壳也不能断 —— Guard/Daemon 幂等拉起。
             runCatching { GuardService.start(app) }
             runCatching { DaemonGuard.start(app) }
-            // 看门狗自愈：开机那次若因通道没通而失败，这里是每 60s 一次的补装机会
-            // （ensure 内部有 30s 防抖，不会每次都真跑）。onReceive 只有 ~10s 预算，
+            // 看门狗自愈：开机那次若因通道没通而失败，这里补装；60s 一次即可，
+            // 避免 15s/30s TICK 每轮都扫一遍脚本。onReceive 只有 ~10s 预算，
             // 而分块写脚本要十几次 exec，必须丢到后台线程。
-            Thread {
-                runCatching {
-                    runBlocking {
-                        withTimeoutOrNull(25_000L) { WatchdogInstaller.ensure(app, "tick") }
+            val wdNow = android.os.SystemClock.elapsedRealtime()
+            if (wdNow - lastWatchdogEnsureAt >= WATCHDOG_ENSURE_GAP_MS) {
+                lastWatchdogEnsureAt = wdNow
+                Thread {
+                    runCatching {
+                        runBlocking {
+                            withTimeoutOrNull(25_000L) { WatchdogInstaller.ensure(app, "tick") }
+                        }
                     }
-                }
-            }.apply { isDaemon = true; name = "ls-tick-wd"; start() }
-            // 再补卡片与通知监听：不重跑整套启动（省电，也不打扰 adbd）
-            ClusterCardKeeper.heal(app, "tick")
+                }.apply { isDaemon = true; name = "ls-tick-wd"; start() }
+            }
+            // 卡片心跳新鲜时交给 :guard 的 3s 巡检；TICK 只在主进程/卡片一起没了时兜底。
+            if (com.byd.ls.cluster.data.Card.beatAge() >= 60_000L) {
+                ClusterCardKeeper.heal(app, "tick")
+            }
             return
         }
 
@@ -112,14 +124,34 @@ class BootReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "BootReceiver"
 
+        /** TICK 里补装看门狗的最小间隔；开机链路另有 boot ensure，不依赖这一路。 */
+        private const val WATCHDOG_ENSURE_GAP_MS = 60_000L
+        @Volatile
+        private var lastWatchdogEnsureAt = 0L
+
         /** 仪表模块的链式闹钟动作（AlarmKeeper 发，本接收器收） */
         const val ACTION_CLUSTER_TICK = "com.byd.ls.cluster.TICK"
 
-        /** 开机后等 adbd / systemui 就位再发公钥，这个窗口内弹窗成功率最高 */
-        const val AUTO_AUTH_DELAY_MS = 15_000L
+        /**
+         * 1.5.4.33：真开机后的静默窗。迪加在 BOOT_COMPLETED 后 0~60s 内要靠 adbd 拉起它的 uid2000
+         * 宿主（拉不起 → StartupCmd 一直 pending → 苹果音乐不启动），这段时间我们不碰 adbd：
+         * 重链里的探测 / pm grant / 看门狗分块写入 / 授权全部推到窗口之后，只保留卡片那一次 am start。
+         * 用 elapsedRealtime 判断，它跨 ACC OFF 休眠继续累加，所以点火的 BOOT 重放不会被当成真开机。
+         */
+        const val BOOT_QUIET_MS = 60_000L
 
-        /** 授权最长等用户 60s，外加两轮 8s 静默探测和授权后的无障碍重绑，留足余量 */
-        const val AUTO_AUTH_TIMEOUT_MS = 150_000L
+        /**
+         * 1.5.4.39：重链入口去重窗口。
+         * 一次熄火/唤醒会同时来 BOOT_COMPLETED、boot-job、boot-assist、app-onCreate，
+         * 实车 22:18:27 / 22:18:29 / 22:18:40 / 22:18:53 连跑 4 遍完整重链：
+         * warmup、3s ADB 探活、20s PrivilegeBootstrap、8 轮看门狗 ensure 全挤在同一条 adblib 通道上。
+         * 60s 内只允许一次；被跳过的只记一行 boot.log。看门狗脚本变更仍由 TICK（≤15s）里的
+         * WatchdogInstaller.ensure 按 sha256 补装，不依赖这条重链。
+         */
+        const val QUIET_DEDUP_MS = 60_000L
+
+        fun bootQuietMs(): Long =
+            (BOOT_QUIET_MS - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
 
         /** 1.4.137：投屏档位下发前的固定等待（等 AutoContainer 服务 publish） */
         const val PROJECTION_DELAY_MS = 3_000L
@@ -176,6 +208,16 @@ class BootReceiver : BroadcastReceiver() {
                 return
             }
 
+            // 1.5.4.39：同一 60s 窗口内只跑一次重链（见 QUIET_DEDUP_MS）。
+            val dedupStamp = java.io.File(app.filesDir, "quiet_start.ts")
+            val now = System.currentTimeMillis()
+            val since = if (dedupStamp.exists()) now - dedupStamp.lastModified() else Long.MAX_VALUE
+            if (since in 0 until QUIET_DEDUP_MS) {
+                writeBootLog(app, "quiet-start skip reason=$reason dup=${since / 1000}s")
+                return
+            }
+            runCatching { dedupStamp.writeText(now.toString()) }
+
             runCatching { GlobalGestureService.start(app) }
                 .onFailure { LsLog.w(TAG, "启动手势服务失败: ${it.message}") }
             runCatching { GuardService.start(app) }
@@ -192,6 +234,13 @@ class BootReceiver : BroadcastReceiver() {
 
             Thread {
                 try {
+                    // 1.5.4.33：开机静默窗（见 BOOT_QUIET_MS）。卡片已在 boot-fast 发出，不受影响。
+                    val quiet = bootQuietMs()
+                    if (quiet > 0) {
+                        LsLog.i(TAG, "开机静默窗：${quiet / 1000}s 后再跑重链（让出 adbd 给同机自启）")
+                        writeBootLog(app, "boot-quiet ${quiet / 1000}s reason=$reason")
+                        Thread.sleep(quiet)
+                    }
                     runCatching { DaemonGuard.start(app) }
                     runCatching { ShellManager.warmup(app) }
 
@@ -230,6 +279,7 @@ class BootReceiver : BroadcastReceiver() {
                     // 1.4.137：仪表投屏档位打到 16（全屏地图 + 顶部横条导航卡）。
                     // 服务由 XdjaContainerService 在自身启动时 publish，开机瞬间不一定已注册，
                     // 所以固定延迟 3 秒再发（1.4.139 按现场要求改回 3 s）；重复发 16 无副作用，同一次开机只发一次。
+                    // 位置保持在 ADB 连上之后：太早发会撞上通道未就绪，而 10 分钟的 PROJECTION_GAP_MS 会让失败后的重试被挡住。
                     runCatching { scheduleProjection(app, reason) }
                     // 看门狗：进程被清之后唯一还能把 App 拉回来的外部力量
                     // （脚本已在跑时只做一次存活探测，不会重复安装）
@@ -238,11 +288,15 @@ class BootReceiver : BroadcastReceiver() {
                     // 直接返回；真车实测通道要到开机约 100s 才通（00:30:09 boot → 00:31:45
                     // 「选用内置 ADB（adblib）通道」），而 00:31:46 进程就被 stop 杀掉了。
                     // 所以最多重试 8 次、间隔 15s（总 ≤120s），一命中「运行中」就退出。
+                    // 1.5.4.38：重试不再带 force。
+                    // force 会 clearStale（kill -9 掉所有在跑的实例）再重装，实车 2 小时触发
+                    // 40 次 LOOP START / 49 次抢锁失败，全是这条的重试在杀健康实例。
+                    // 脚本内容变了由 ensure 内部的 sha256 比对处理，不需要外部 force。
                     for (wdTry in 1..8) {
                         val st = runBlocking {
                             withTimeoutOrNull(20_000L) {
                                 runCatching {
-                                    WatchdogInstaller.ensure(app, "boot", force = wdTry > 1)
+                                    WatchdogInstaller.ensure(app, "boot")
                                 }.getOrDefault("")
                             } ?: ""
                         }
@@ -255,28 +309,9 @@ class BootReceiver : BroadcastReceiver() {
                 }
             }.apply { isDaemon = true; name = "ls-boot"; start() }
 
-            // 这条只在开机广播里排（原因见类注释）；进程内重复调用会被 BootJobService 的幂等跳过
-            if (reason.startsWith("boot:")) scheduleAutoAuth(app)
-        }
-
-        /**
-         * 开机约 15s 后再试一次 ADB 授权：开机瞬间 adbd / 系统服务还没就绪，
-         * 探测太早会把「还没回包」误判成端口没开，白烧掉本次开机的授权额度。
-         */
-        private fun scheduleAutoAuth(app: Context) {
-            Thread {
-                try {
-                    Thread.sleep(AUTO_AUTH_DELAY_MS)
-                    val ok = runBlocking {
-                        withTimeoutOrNull(AUTO_AUTH_TIMEOUT_MS) {
-                            AdbAutoAuth.maybeRequestAuthorization(app, "boot")
-                        } ?: false
-                    }
-                    LsLog.i(TAG, "开机自动授权流程结束：authorized=$ok")
-                } catch (t: Throwable) {
-                    LsLog.w(TAG, "开机自动授权异常: ${t.message}")
-                }
-            }.apply { isDaemon = true; name = "ls-boot-auth"; start() }
+            // 1.5.4.33：开机广播不再排自动授权。非特权态下它会在迪加拉宿主的窗口里占一条待授权连接
+            // （每次握手等待 ≤10s）；用户打开 App 时 MainActivity 那一路仍随叫随到，
+            // 无人值守的兜底由心跳那一路承担（每次开机 3 次、间隔 ≥10 分钟，见 AdbAutoAuth）。
         }
 
         /**

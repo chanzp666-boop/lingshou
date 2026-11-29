@@ -275,10 +275,21 @@ object AdbManager {
         val a11y = ShellManager.exec(ctx, "settings get secure accessibility_enabled").trimmed
         val inList = A11yList.contains(A11yHealer.readEnabled(ctx))
         val bound = A11yHealer.isBound()
-        val running = ShellManager.exec(ctx, "pidof $PKG").trimmed
-        val ok = a11y == "1" && inList && bound && running.isNotBlank()
+        val pids = mainPids(ctx)
+        val ok = a11y == "1" && inList && bound && pids.isNotEmpty()
         return Step("授权结果自检", ok,
-            "accessibility_enabled=$a11y，名单含本服务=$inList，已绑定=$bound，进程 pid=${running.ifBlank { "无" }}")
+            "accessibility_enabled=$a11y，名单含本服务=$inList，已绑定=$bound，主进程 pid=${pids.joinToString(",").ifBlank { "无" }}")
+    }
+
+    /**
+     * 只认主进程：native 守护 comm=ls.guard、:guard comm=com.byd.ls:guard，
+     * `pidof com.byd.ls` 会把 native 守护也算进来，不能直接当主进程存活。
+     */
+    private suspend fun mainPids(ctx: Context): List<String> {
+        val cmd = "for p in \$(pidof $PKG); do [ \"\$(cat /proc/\$p/comm 2>/dev/null)\" = \"$PKG\" ] && echo \$p; done; true"
+        return ShellManager.exec(ctx, cmd, 3_000).stdout
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
     }
 
 
@@ -295,8 +306,8 @@ object AdbManager {
         }
         val bg = ShellManager.exec(ctx, "cmd appops get $PKG RUN_IN_BACKGROUND")
         m["后台运行权限"] = if (bg.stdout.contains("allow", true)) "已允许" else "未允许"
-        val pid = ShellManager.exec(ctx, "pidof $PKG")
-        m["灵手进程"] = pid.trimmed.ifBlank { "未运行" }
+        val pids = mainPids(ctx)
+        m["灵手进程"] = if (pids.isEmpty()) "未运行" else pids.joinToString(",")
         return m
     }
 

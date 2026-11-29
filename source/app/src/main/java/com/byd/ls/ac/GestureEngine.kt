@@ -29,6 +29,10 @@ class GestureEngine(
     private var axis: Kind? = null
     private var stepIndex = 0
     private var lastStepAt = 0L
+    // 最近一次出档时的触点：用于中途换轴。换轴后从锚点重新计位移，
+    // 左滑降风量后直接向上，不用抬手也能接着升温度。
+    private var anchorX = 0f
+    private var anchorY = 0f
 
     /** 当前手势已锁定的轴；未锁定为 null。 */
     val axisKind: Kind? get() = axis
@@ -45,6 +49,8 @@ class GestureEngine(
         axis = null
         stepIndex = 0
         lastStepAt = 0L
+        anchorX = 0f
+        anchorY = 0f
     }
 
     /**
@@ -62,6 +68,8 @@ class GestureEngine(
             active = true
             originX = cx
             originY = cy
+            anchorX = cx
+            anchorY = cy
             axis = null
             stepIndex = 0
             lastStepAt = 0L
@@ -82,7 +90,23 @@ class GestureEngine(
             if (axis == null) return null
         }
 
-        val signed = if (axis == Kind.WIND) dx else dy
+        // 中途换轴：上一轴出档后，另一轴从锚点累计超过阈值且明显占优。
+        // 例：左滑 -1 档风量后，手指直接上移 96px → 切成温度，不抬手。
+        if (axis != null) {
+            val dxAnchor = kotlin.math.abs(cx - anchorX)
+            val dyAnchor = kotlin.math.abs(cy - anchorY)
+            val other = if (axis == Kind.WIND) dyAnchor else dxAnchor
+            val own = if (axis == Kind.WIND) dxAnchor else dyAnchor
+            if (other >= thresholdPx && other >= own * axisRatio) {
+                axis = if (axis == Kind.WIND) Kind.TEMP else Kind.WIND
+                originX = anchorX
+                originY = anchorY
+                stepIndex = 0
+                lastStepAt = 0L
+            }
+        }
+
+        val signed = if (axis == Kind.WIND) cx - originX else cy - originY
 
         if (lastStepAt > 0L && cooldownMs > 0L && atMs - lastStepAt < cooldownMs) {
             return null
@@ -114,6 +138,8 @@ class GestureEngine(
 
         stepIndex += geometricDir
         lastStepAt = atMs
+        anchorX = cx
+        anchorY = cy
         // 温度是上滑加温，几何方向与业务方向相反。
         val logicalDir = if (axis == Kind.TEMP) -geometricDir else geometricDir
         return Step(axis!!, logicalDir)

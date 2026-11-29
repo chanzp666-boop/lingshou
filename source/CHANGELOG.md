@@ -1,6 +1,16 @@
-## 1.5.4.6（versionCode 2697，2026-11-26）—— 同步自用 1.5.4.6 功能
+## 1.5.4.46（versionCode 2698，2026-11-29）—— 恢复链节拍收口
 
-- **版本**：`versionCode 2697` / `versionName 1.5.4.6`；公开 code 2697 保证 1.5.3 / 2696 可覆盖升级，显示版本与自用最新版一致。
+- **版本**：`versionCode 2698` / `versionName 1.5.4.46`；公开 code 2698 保证已装 1.5.4.6 / 2697 可覆盖升级。
+- **恢复链**：TICK 快速窗 15s、常态 30s、丢失 10s；看门狗 60s 闸门；卡片心跳新鲜时跳过 heal。
+- **渲染**：`CardActivity` 复用歌词区 `Rect`，减少每帧对象分配。
+- **保留**：1.5.4.6 的全关门控、导航早信号、小窗歌词静态帧停绘、歌词候选回退。
+- **公开边界**：ADB 手动授权走 `connectForAuthorization`（`abortOnUnauthorised=false`）；胎压由 `TyreSource` 优先迪加 `127.0.0.1:8988`、5s 无完整四轮才回退原生映射；远程调试固定关闭，无 `ACTION_RPC`。
+- **构建/验证**：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**164 tests / 0 failures / 0 errors**；APK 1,522,254 B，sha256 `cb166aab09cfc095bc295a497b81732d06747243e3516519d7c9fda8a495d2d8`。
+- **产物**：`apk/lingshou-1.5.4.46.apk`；历史 `v1.5.4.6`、`v1.5.3` 保留。
+
+## 1.5.4.6（versionCode 2697，2026-11-26）—— 同步 1.5.4.6 功能
+
+- **版本**：`versionCode 2697` / `versionName 1.5.4.6`；公开 code 2697 保证 1.5.3 / 2696 可覆盖升级，显示版本对齐 1.5.4.6。
 - **全关门控**：新增 `FeatureGate`；卡片/油耗/胎压/音乐关闭后停止对应窗口、监听、轮询、线程、网络与歌词请求；重开后恢复。
 - **导航早信号**：helper 从 `AmapService` 日志提取 `mIsBYDMapNaving`，`NavState` 优先按 `/data/local/tmp/.nav_sig` 切换；信号失效才进入像素兜底；移除旧 `NavReceiver`。
 - **小窗歌词**：行号与文本未变化时不再重绘静态层，减少静止帧 CPU 与整层重建。

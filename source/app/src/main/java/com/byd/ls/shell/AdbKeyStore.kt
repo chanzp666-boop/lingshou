@@ -180,15 +180,6 @@ object AdbKeyStore {
         "${androidBlobBase64()} $USER_HOST\u0000".toByteArray(Charsets.US_ASCII)
 
     /**
-     * 把一段 PKCS#8 DER 解析成 KeyPair（供 adblib 自管 key 场景复用同一套派生逻辑）。
-     *
-     * 注意 [buildKeyPair] 只用 modulus + 固定指数 e=65537：
-     * Android 10 的 OpenSSLRSAPrivateKey 不实现 RSAPrivateCrtKey，强转会抛 ClassCastException。
-     */
-    internal fun pairFromPkcs8(der: ByteArray): KeyPair =
-        buildKeyPair(KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(der)))
-
-    /**
      * 公钥指纹（MD5，大写冒号分隔，与 adbd "允许USB调试" 弹窗展示一致）。
      * 用于授权页核对：若车机弹窗/日志给出指纹，应与此一致。
      */

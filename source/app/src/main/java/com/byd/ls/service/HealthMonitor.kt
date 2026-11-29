@@ -39,8 +39,6 @@ object HealthMonitor {
     @Volatile var last: String = "尚未采样"
         private set
 
-    /** 连续"悬空"的采样次数：满 3 次（约 3 分钟）才走 force-stop 档 */
-    private var hangingStreak = 0
     private var restoredOnce = false
 
     fun file(ctx: Context): File =
@@ -111,7 +109,11 @@ object HealthMonitor {
                 runCatching { stamp.writeText(System.currentTimeMillis().toString()) }
                 val alive = runCatching { com.byd.ls.shell.WatchdogInstaller.isRunning(ctx) }.getOrDefault(true)
                 if (!alive) {
-                    val r = runCatching { com.byd.ls.shell.WatchdogInstaller.ensure(ctx, "health", force = true) }
+                    // 1.5.4.38：判活失败不再 force。
+                    // isRunning 依赖 adblib exec，通道忙时会误判 false；force 会 kill -9
+                    // 掉仍在跑的实例再重装，等于「自检把自己杀了」。ensure 内部已按 sha256
+                    // 判脚本是否变更，脚本没变时无论走哪条路都不会动在跑的实例。
+                    val r = runCatching { com.byd.ls.shell.WatchdogInstaller.ensure(ctx, "health") }
                         .getOrDefault("异常")
                     runCatching { file(ctx).appendText(fmt.format(Date()) + ",SELFHEAL watchdog " + r + "\n") }
                     RemoteAudit.log(ctx, "selfheal watchdog: " + r)
@@ -119,19 +121,6 @@ object HealthMonitor {
             }
         }
 
-        // 悬空计数：连续 3 次「名单有、Bound 段没有」→ 执行 force-stop + RESTART
-        // （2026-11-06 真车验证：这是唯一能救回悬空的档）
-        // 判据必须是**进程内真实连接**，不是 dumpsys 的字面：
-        // 真车会出现"系统 Bound 段里有我们、但我们没连上"（半绑），只看 dumpsys 会永远不触发自愈。
-        // 进程刚起的 60 秒不判半绑：AMS 还在 bind 过程中，此时强启只会自己打断自己
-        val sinceBoot = android.os.SystemClock.elapsedRealtime() - com.byd.ls.LsApp.PROCESS_START_AT
-        val a11yReallyConnected = A11yHealer.isBound() || sinceBoot < 60_000L
-        if (!a11yReallyConnected) hangingStreak++ else hangingStreak = 0
-        if (hangingStreak >= 5) {
-            hangingStreak = 0
-            val r = runCatching { A11yHealer.forceRestartIfAllowed(ctx) }.getOrDefault("异常")
-            runCatching { file(ctx).appendText(fmt.format(Date()) + ",SELFHEAL force-restart " + r + "\n") }
-        }
         // 第一层自愈：服务还在、但我们的窗口一条都没了 → 悬浮条被系统摘掉，直接重建
         if (privileged && ourWindows == 0 && ggs.startsWith("运行中")) {
             val r = runCatching { GlobalGestureService.rebuildOverlay() }.getOrDefault("异常")

@@ -29,11 +29,11 @@ class ClusterProjectionTest {
     fun commandCarriesModeCode() {
         assertEquals(
             "service call AutoContainer 2 i32 1000 i32 17 s16 \"\"",
-            ClusterProjection.command(ClusterProjection.MODE_HALF)
+            ClusterProjection.command(17)
         )
         assertEquals(
             "service call AutoContainer 2 i32 1000 i32 18 s16 \"\"",
-            ClusterProjection.command(ClusterProjection.MODE_CLOSE)
+            ClusterProjection.command(18)
         )
     }
 
@@ -76,8 +76,6 @@ class ClusterProjectionTest {
     @Test
     fun modeConstantsMatchVehicleDoc() {
         assertEquals(16, ClusterProjection.MODE_FULL)
-        assertEquals(17, ClusterProjection.MODE_HALF)
-        assertEquals(18, ClusterProjection.MODE_CLOSE)
         assertEquals(2, ClusterProjection.TX_SEND_INFO)
         assertEquals(1000, ClusterProjection.TYPE_IVI_TO_CLUSTER)
     }

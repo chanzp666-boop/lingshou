@@ -364,15 +364,6 @@ class MainActivity : AppCompatActivity() {
             com.byd.ls.shell.BydDirect.unregisterStatisticListener()
         }
     }
-    private fun subTitle(t: String): android.widget.TextView {
-        val tv = android.widget.TextView(this)
-        tv.text = t
-        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
-        tv.setTextColor(uiColor(R.color.text_secondary))
-        tv.setPadding(0, 0, 0, dp(8))
-        return tv
-    }
-
     private fun switchRow(name: String, checked: Boolean, onChange: (Boolean) -> Unit): android.view.View {
         val row = android.widget.LinearLayout(this)
         row.orientation = android.widget.LinearLayout.HORIZONTAL

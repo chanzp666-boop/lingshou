@@ -142,20 +142,6 @@ public final class Card {
     }
 
     /**
-     * 仪表屏当前是否被"全屏导航"占用（automap 在该屏 resumed）。null = 无法判定。
-     *
-     * 为什么用 dumpsys 判：导航 App 是否全屏投到仪表屏，只有 ActivityManager 知道；
-     * 像素判据（NavProbe）只能看出"有没有导航卡片"，看不出"是不是全屏"。
-     */
-    public static Boolean clusterNavFullscreen() {
-        String out = Shell.exec(
-            "dumpsys activity activities | sed -n '/Display #1 /,/Display #/p' | grep -m1 'mResumedActivity' | grep -c com.byd.automap",
-            6000);
-        if (out == null) return null;
-        return out.trim().endsWith("1");
-    }
-
-    /**
      * 强制重启：先把旧窗口关掉，再让系统重新创建。
      *
      * 为什么需要：卡片是 singleTask，窗口被系统回收后 ActivityRecord 仍在，

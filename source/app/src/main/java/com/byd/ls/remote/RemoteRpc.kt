@@ -87,22 +87,6 @@ object RemoteRpc {
                 "removed" to true,
                 "reason" to "1.4.119 起综合油耗直读车机值（fid 1014:1246785586），不再有任何显示偏置"
             )
-            "cfg.fuelWindow" -> {
-                val v = params.optDouble("value", Double.NaN)
-                if (v.isNaN()) {
-                    mapOf(
-                        "fuelWindowKm" to com.byd.ls.cluster.data.VehicleData.windowKm,
-                        "fuelSource" to "fid 1014:1246785586（车机直读，无偏置）",
-                        "note" to "填 value=0 为累计口径，20/50/100/200 为滚动窗口"
-                    )
-                } else {
-                    com.byd.ls.cluster.data.VehicleData.windowKm = v.coerceIn(0.0, 300.0)
-                    RemoteAudit.log(ctx, "cfg.fuelWindow = " + com.byd.ls.cluster.data.VehicleData.windowKm)
-                    // 立即触发一次重算，面板不必等下一个 3s 轮询
-                    runCatching { com.byd.ls.cluster.data.VehicleData.forceRecompute() }
-                    mapOf("fuelWindowKm" to com.byd.ls.cluster.data.VehicleData.windowKm)
-                }
-            }
             "byd.read" -> {
                 val dev = params.optString("device", "statistic")
                 val ms = params.optString("methods", "getLast50KmEqualFuelConValue,getLastFuelConPHMValue,getLastElecConPHMValue,getMileageNumber:0")
@@ -271,7 +255,6 @@ object RemoteRpc {
                 "totalPHM" to com.byd.ls.cluster.data.VehicleData.totalPHM,
                 "fuelPHM" to com.byd.ls.cluster.data.VehicleData.fuelPHM,
                 "elecPHM" to com.byd.ls.cluster.data.VehicleData.elecPHM,
-                "windowKm" to com.byd.ls.cluster.data.VehicleData.windowKm,
                 "offset" to 0.0,
                 "helper" to com.byd.ls.shell.HelperBridge.statusText(),
                 "helperRaw" to com.byd.ls.shell.HelperBridge.lastRaw,
@@ -666,10 +649,6 @@ object RemoteRpc {
         }
         return md.digest().joinToString("") { "%02x".format(it) }
     }
-
-
-    private fun safeTag(t: String): String =
-        if (t.matches(Regex("[A-Za-z0-9._-]{1,40}"))) t else "LingShou"
 
     private suspend fun sh(ctx: Context, cmd: String, timeout: Long = 12_000L): String {
         if (!ShellManager.isPrivileged()) return "（无特权通道，命令未执行：$cmd）"

@@ -3,7 +3,6 @@ package com.byd.ls.service
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -159,8 +158,6 @@ class EdgeOverlayController(
         LsLog.i(TAG, "悬浮窗宿主切换 -> ${newHost.label}")
         if (was) attach(l, r, b, d)
     }
-
-    fun hostLabel(): String = host.label
     /**
      * 手势触发瞬间把三条热区临时扩到全屏，吃掉本次滑动的剩余 MOVE/UP。
      *
@@ -168,6 +165,13 @@ class EdgeOverlayController(
      * 系统自带的手势返回会因此再发一次 BACK → 用户看到"一次滑退两层"。
      * 扩到全屏后事件不再漏出；抬手后由 [releaseRest] 恢复原宽度。
      */
+    /** 1.5.4.33：全屏抓取保险丝。手势触发后 1.5s 内没等到 releaseRest（UP/CANCEL 都丢），强制收回。 */
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val restGuard = Runnable {
+        LsLog.w(TAG, "grabRest 1.5s 未收到释放，强制收回全屏抓取")
+        releaseRest()
+    }
+
     fun grabRest() {
         val main = android.os.Looper.getMainLooper()
         if (android.os.Looper.myLooper() != main) {
@@ -175,6 +179,8 @@ class EdgeOverlayController(
             return
         }
         if (!attached) return
+        mainHandler.removeCallbacks(restGuard)
+        mainHandler.postDelayed(restGuard, 1_500L)
         try {
             leftLp?.let { it.width = MATCH; wm.updateViewLayout(leftView, it) }
             rightLp?.let { it.width = MATCH; wm.updateViewLayout(rightView, it) }
@@ -189,6 +195,7 @@ class EdgeOverlayController(
             android.os.Handler(main).post { runCatching { releaseRest() } }
             return
         }
+        mainHandler.removeCallbacks(restGuard)
         if (!attached) return
         try {
             leftLp?.let { it.width = dp(currentLeftDp); wm.updateViewLayout(leftView, it) }
@@ -206,6 +213,7 @@ class EdgeOverlayController(
             android.os.Handler(main).post { runCatching { detach() } }
             return
         }
+        mainHandler.removeCallbacks(restGuard)
         listOf(
             leftView to leftLp, rightView to rightLp, bottomView to bottomLp
         ).forEach { (v, lp) ->
@@ -331,11 +339,9 @@ class EdgeOverlayController(
             this.gravity = gravity
             x = 0
             y = 0
-            // 刘海屏也要能铺到边缘（API 28+）
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
+            // 刘海屏也要能铺到边缘（minSdk 29，API 28+ 恒成立）
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             // 不进最近任务缩略图、不参与窗口动画
             windowAnimations = 0
         }
@@ -345,12 +351,8 @@ class EdgeOverlayController(
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics)
             .toInt().coerceAtLeast(1)
 
-    private fun hasOverlayPermission(): Boolean = when {
-        !host.requiresPermission -> true
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ->
-            android.provider.Settings.canDrawOverlays(host.context)
-        else -> true
-    }
+    private fun hasOverlayPermission(): Boolean =
+        !host.requiresPermission || android.provider.Settings.canDrawOverlays(host.context)
 
     /**
      * 边缘触摸 View。

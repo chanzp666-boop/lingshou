@@ -2,11 +2,19 @@
 # 灵手 shell 侧看门狗（UID 2000 / DiLink 4.0）
 #
 # 为什么需要它：
-#   App 内的四层守护（native daemon、:guard、RTC 心跳、BOOT_COMPLETED）全部跑在
+#   App 内的多层守护（native daemon、:guard、RTC 心跳、BOOT_COMPLETED）全部跑在
 #   com.byd.ls 自己的 UID 下。这台车机熄火是「整机 suspend」而不是断电，唤醒时没有任何
 #   广播，BOOT_COMPLETED 永远不来；进程一旦被清，就没有任何东西能把它拉回来。
 #   本脚本常驻在 UID 2000：只能被 suspend 冻结，不会被按 UID 清理，唤醒后 sleep 到期
 #   立刻巡检 —— 这是唯一能覆盖「休眠唤醒」的一层。
+#
+# 1.5.4.35 熄火/点火的实车链路（2026-11-28 20:08 取证）：
+#   熄火时 AccModeManagerService.killApplications() 以 "quickboot" 为由 force-stop 名单外应用
+#   （灵手、迪友桌面、豆包语音键都在内；迪加靠 vanpss 调 setPkg2AccWhiteList 免死）。
+#   点火后无障碍有两种坏态，各只有一种解法：
+#     A. 组件卡在 Binding services（不在 Bound）—— 让进程彻底死一次（force-stop），系统自动清条目并重绑。
+#     B. 既不在 Bound 也不在 Binding —— AMS 没有任何待处理 bind，只有名单变更事件才会触发重绑 → 翻转本服务名单项。
+#   ACC OFF 期间拉起/bindService 都会被 ssc_skip 拦掉，任何动作无效，一律等 ACC ON。
 #
 # 用法：
 #   sh /data/local/tmp/ls-watchdog.sh loop    # 常驻（单例）
@@ -15,9 +23,15 @@
 # 日志：/data/local/tmp/ls-watchdog.log    单例：/data/local/tmp/ls-watchdog.pid
 
 PKG=com.byd.ls
+# 1.5.4.44：/proc 根可覆盖，只为单测能喂假进程树；车机上永远是默认 /proc。
+PROC=${PROC:-/proc}
 A11Y=$PKG/$PKG.service.LsAccessibilityService
 A11Y_SHORT=$PKG/.service.LsAccessibilityService
-A11Y_MATCH=label=灵手
+# 1.5.4.34：Bound 段打印的是服务 label（"label=灵手 · 全屏手势…"），不是组件名；组件名只出现在
+# Enabled services 段。1.5.4.33 把匹配改成纯组件名后 a11y_bound() 恒为 false（实车 19:32 复盘）。
+# 两种形式都认：label 行是本车 Q 固件的现实，组件名留给打印组件名的 ROM。
+# 注意必须用 grep -E：本车 toybox grep 不支持 BRE 的 "\|"（实车验证 B=0 / C=1）。
+A11Y_BOUND_MATCH='label=灵手|LsAccessibilityService'
 MAIN=$PKG/.ui.MainActivity
 BOOTRECV=$PKG/$PKG.receiver.BootReceiver
 TICK=$PKG.cluster.TICK
@@ -34,7 +48,9 @@ TICKSTAMP=/data/local/tmp/ls-watchdog.tick   # 上一轮循环墙钟秒（识别
 HEALHIST=/data/local/tmp/ls-watchdog.heal.hist  # 硬恢复时间戳，用于 10 分钟限流
 SELF_APK=/data/local/tmp/ls-self.apk
 SELF_TS=/data/local/tmp/ls-self-reinstall.ts
+SELFHIST=/data/local/tmp/ls-self-reinstall.hist  # 本地重装时间戳，24h 内最多 3 次（1.5.4.33）
 SELF_LOG=/data/local/tmp/ls-self-install.log
+FLIPSTAMP=/data/local/tmp/ls-watchdog.flip   # 上次翻转名单的时间戳：10s 内不重复翻，避免 hard_recover 的两次 soft 连翻 4 次
 
 log() { echo "$(date +%m-%d_%H:%M:%S) $*" >> "$LOG" 2>/dev/null; }
 
@@ -69,10 +85,27 @@ a11y_in_list() {
 }
 
 alive() {
-  pidof "$PKG" >/dev/null 2>&1 && return 0
-  # 部分 toybox 裁剪了 pidof / ps -A，两级兜底：args 里出现包名即视为活着
-  ps -A 2>/dev/null | grep -q "[c]om.byd.ls" && return 0
-  ps 2>/dev/null | grep -q "[c]om.byd.ls"
+  # 1.5.4.44：只认主进程。以前 pidof/ps 都按“命令行里出现包名”判，native 守护（comm=ls.guard）
+  # 和 :guard 的命令行同样是 com.byd.ls，主进程被杀后仍判“活着”，没人拉起，卡片一直空着。
+  # 现在先取候选 pid，再按 /proc/<pid>/comm 精确确认：主进程 comm 就是包名，守护是 ls.guard。
+  cand=""
+  for p in $(pidof "$PKG" 2>/dev/null); do cand="$cand $p"; done
+  if [ -z "$cand" ]; then
+    # 部分 toybox 裁剪了 pidof，用 ps 兜底取候选 pid（取行内第一个数字列，兼容各版本列顺序）
+    cand=$(ps -A 2>/dev/null | awk -v pkg="$PKG" '{
+      if ($NF != pkg) next
+      for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) { print $i; break }
+    }')
+  fi
+  [ -n "$cand" ] || return 1
+  for p in $cand; do
+    [ "$(cat "$PROC/$p/comm" 2>/dev/null)" = "$PKG" ] && return 0
+  done
+  # comm 完全读不到（受限环境/测试桩）：保守当作活着，宁可漏拉不可狂拉
+  for p in $cand; do
+    [ -r "$PROC/$p/comm" ] || return 0
+  done
+  return 1
 }
 
 # 进程启动时长（秒），解析失败返回 -1。
@@ -91,13 +124,30 @@ process_age_sec() {
   echo $((days * 86400 + secs))
 }
 
-# 进程不在：只发显式广播拉起，绝不 am start（会弹主界面）。
+# 1.5.4.35：ACC OFF 期间系统刚以 quickboot 杀过本包，此时拉起进程 / bindService 都被 ssc_skip 拦
+# （实车 20:08:43 连续 Unable to bind），任何恢复动作无效，只会误判悬空并触发重装。
+# mDirty 的 bit0 = ACC（1=on，0=off）。dumpsys 失败时按「不知道」返回假，走原逻辑。
+acc_off() {
+  dumpsys accmodemanager 2>/dev/null | grep -qE "^[[:space:]]*mDirty=0"
+}
+
+# 进程不在：只发显式广播拉起，绝不 am start 主界面（会弹主界面）。
 # shell 发的广播默认带 EXCLUDE_STOPPED_PACKAGES，被 ROM 清理过的包处于 stopped 态时
 # 一条都收不到 —— 必须显式加 -f 0x20（FLAG_INCLUDE_STOPPED_PACKAGES），这是以前
 # "广播无效" 的唯一原因。
 ensure_process() {
   alive && return 0
-  log "进程不在，发 RESTART 广播拉起（静默）"
+  acc_off && return 0
+  # 1.5.4.39：进程不在、但系统侧还挂着本服务的 Binding 悬空记录（指向已死进程）时，
+  # 直接拉起会让新进程继承这条死记录，只能再 force-stop 一次。实车 22:18 唤醒：
+  # 22:18:24 检测 → 拉起 → 撞悬空 → 等 10s 年龄门槛 → 22:18:38 force-stop → 22:18:57 才绑，共 33s。
+  # 进程本来就不在，force-stop 不会打断任何绑定，相当于用一次空操作换掉一次无效启动 + 10s 等待。
+  if a11y_binding; then
+    log "进程不在且 Binding 悬空，先 force-stop 清死记录"
+    am force-stop "$PKG" >/dev/null 2>&1
+  else
+    log "进程不在，发 RESTART 广播拉起（静默）"
+  fi
   am broadcast -a "$RESTART" -n "$RESTARTRX" -f 0x20 >/dev/null 2>&1
   sleep 2
   if alive; then log "RESTART 拉起成功"; return 0; fi
@@ -137,7 +187,9 @@ ensure_card() {
   am start-activity --display 1 -f 0x04000000 -n "$CARD" >/dev/null 2>&1
 }
 
-# 无障碍：不在名单就合并写回；在名单但 Bound 段里没有 → 摘掉再写回（温和重绑，绝不 force-stop）
+# 无障碍：不在名单就合并写回；在名单但 Bound 段里没有 → 按坏态分治（1.5.4.35）：
+#   Binding 悬空 → hard_recover（force-stop 解悬空）；既不 Bound 也不 Binding → 翻转名单项。
+# 两者都不再直接重装；ACC OFF 期间不动。
 ensure_a11y() {
   cur=$(settings get secure enabled_accessibility_services 2>/dev/null)
   if ! a11y_in_list "$cur"; then
@@ -154,7 +206,7 @@ ensure_a11y() {
   [ "$en" = "1" ] || settings put secure accessibility_enabled 1 >/dev/null 2>&1
   alive || return 0
   ds=$(dumpsys accessibility 2>/dev/null)
-  bound=$(printf %s "$ds" | awk "/Bound services/{f=1;next} /Enabled services/{f=0} f" | grep -c "$A11Y_MATCH")
+  bound=$(printf %s "$ds" | awk "/Bound services/{f=1;next} /Enabled services/{f=0} f" | grep -cE "$A11Y_BOUND_MATCH")
   if [ "$bound" -gt 0 ]; then rm -f "$STAMP"; return 0; fi
   # 单次判不出来不动手：dumpsys 偶发缺段，连续两轮才算真故障
   if [ ! -f "$STAMP" ]; then
@@ -163,21 +215,16 @@ ensure_a11y() {
     return 0
   fi
   rm -f "$STAMP" 2>/dev/null
-  without=$(printf %s "$cur" | sed -e "s#$A11Y_SHORT:##" -e "s#:$A11Y_SHORT##" -e "s#$A11Y:##" -e "s#:$A11Y##")
-  [ "$without" = "$cur" ] && without=""
-  log "无障碍连续两轮未绑定，温和重绑"
-  settings put secure enabled_accessibility_services "$without" >/dev/null 2>&1
-  sleep 2
-  settings put secure enabled_accessibility_services "$cur" >/dev/null 2>&1
-  sleep 2
-  if dumpsys accessibility 2>/dev/null | grep -q "$A11Y_MATCH"; then
-    log "重绑成功"
+  log "无障碍连续两轮未绑定（名单已含本服务）"
+  if acc_off; then
+    log "ACC OFF，不做恢复动作（等 ACC ON）"
+    return 0
+  fi
+  if a11y_binding; then
+    log "Binding 悬空 → 交给硬恢复（force-stop 解悬空）"
+    hard_recover 1
   else
-    log "重绑未成功，等下一轮"
-    if ! in_boot_guard && a11y_binding; then
-      log "重绑未成功且 Binding 悬空 → 本地重装"
-      reinstall_self
-    fi
+    soft_rebind_a11y || hard_recover 1
   fi
 }
 
@@ -186,7 +233,7 @@ ensure_a11y() {
 # SIGHUP → 后半段 RESTART 根本没执行（1.4.94–1.4.99 全栽在这）。本脚本是外部进程，
 # 杀 App 不影响它跑完后半段。
 a11y_bound() {
-  dumpsys accessibility 2>/dev/null | awk "/Bound services/{f=1;next} /Enabled services/{f=0} f" | grep -q "$A11Y_MATCH"
+  dumpsys accessibility 2>/dev/null | awk "/Bound services/{f=1;next} /Enabled services/{f=0} f" | grep -qE "$A11Y_BOUND_MATCH"
 }
 
 # AMS 正在 bind（Binding services 段里有灵手）：此时 force-stop 只会把绑定打断。
@@ -195,8 +242,7 @@ a11y_binding() {
 }
 
 # 休眠唤醒后 AMS 可能把 ServiceRecord 清掉，只留下 Binding services 里的悬空条目。
-# 此时 settings 去/回、0→1 都无效，只有让 PackageManager 重装同版本 APK 才能重建绑定。
-# 由 UID 2000 执行，pm install 杀 App 不会中断本脚本；2 分钟冷却，避免反复重装。
+# 1.5.4.33 曾对这种态直接重装；1.5.4.35 实车证明让进程死一次即可解（force-stop），重装只作兜底。
 media_listener_ok() {
   dumpsys notification --noredact 2>/dev/null |
     awk '/Live notification listeners/{f=1;next} /Snoozed notification listeners/{f=0} f' |
@@ -214,17 +260,24 @@ media_listener_rebind() {
 }
 
 # 车机熄火/亮屏是 quickboot，不是长休眠：看门狗经常来不及用墙钟 gap 识别。
-# 新进程起来 120s 内先做无损重绑：A11Y 走 settings 摘/回，NLS 走 allow 二次重试。
-# 只有 A11Y 仍停在 Binding 悬空时才重装；单纯 NLS 未绑不再杀 App，下一轮继续重绑。
+# 新进程起来 120s 内先做无损重绑：A11Y 按坏态分治（Binding 悬空 / 翻名单），NLS 走 allow 二次重试。
+# 1.5.4.35：ACC OFF 期间一律不动；A11Y 仍停在 Binding 悬空时交给 hard_recover（force-stop），不再重装。
 quick_wake_repair() {
   in_boot_guard && return 0
   age=$(process_age_sec)
   [ "$age" -ge 0 ] && [ "$age" -lt 120 ] || return 0
   if a11y_bound && media_listener_ok; then return 0; fi
+  acc_off && return 0
 
   if ! a11y_bound; then
-    log "唤醒后无障碍未绑定，先温和重绑"
-    soft_rebind_a11y && log "唤醒后无障碍温和重绑成功"
+    if a11y_binding; then
+      # 1.5.4.36：悬空态温和重绑不可能成功（实车 20:22:55 连跑 4 次全是无效动作），
+      # 直接交给下面的硬恢复分支，省掉 2 次 dumpsys + 1 次名单读。
+      log "唤醒后无障碍未绑定且 Binding 悬空，跳温和重绑直接硬恢复"
+    else
+      log "唤醒后无障碍未绑定，先温和重绑"
+      soft_rebind_a11y && log "唤醒后无障碍温和重绑成功"
+    fi
   fi
 
   if ! media_listener_ok; then
@@ -243,25 +296,29 @@ quick_wake_repair() {
   ab=0; a11y_bound && ab=1
   ml=0; media_listener_ok && ml=1
   if [ "$ab" = "0" ] && a11y_binding; then
-    log "唤醒后仍异常(a11y=$ab nls=$ml, A11Y Binding 悬空)，执行本地重装"
-    reinstall_self
+    log "唤醒后仍异常(a11y=$ab nls=$ml, A11Y Binding 悬空)，交给硬恢复（force-stop 解悬空）"
+    hard_recover 1 1
   else
-    log "唤醒后仍异常(a11y=$ab nls=$ml)，等下一轮重绑，不重装"
+    log "唤醒后仍异常(a11y=$ab nls=$ml)，等下一轮重绑"
   fi
 }
 
 reinstall_self() {
   now=$(date +%s 2>/dev/null); [ -n "$now" ] || return 0
   last=$(cat "$SELF_TS" 2>/dev/null); [ -n "$last" ] || last=0
-  if [ $((now - last)) -lt 120 ]; then
-    log "本地重装冷却中(<2min)，跳过"
+  if [ $((now - last)) -lt 1800 ]; then
+    log "本地重装冷却中(<30min)，跳过"
     return 0
   fi
+  # 1.5.4.33：滚动 24h 内最多 3 次。半绑是本车 AMS 侧的慢性状态（H1），
+  # 救不回来时无限重装只会反复触发包扫描 + MY_PACKAGE_REPLACED，拖累同机其它应用。
+  self_reinstall_allowed || { log "24h 内本地重装已达 3 次，停止自动重装（等用户手动修复）"; return 0; }
   # 每次重装前都从当前安装包刷新副本，避免 /data/local/tmp 里残留旧版本 APK。
   p=$(pm path "$PKG" 2>/dev/null | head -1 | cut -d: -f2)
   [ -n "$p" ] || { log "本地重装跳过：拿不到 base.apk"; return 0; }
   cp "$p" "$SELF_APK" 2>/dev/null || { log "本地重装跳过：复制 base.apk 失败"; return 0; }
   echo "$now" > "$SELF_TS" 2>/dev/null
+  echo "$now" >> "$SELFHIST" 2>/dev/null
   log "无障碍 Binding 悬空，执行本地重装恢复（零流量）"
   pm install -r -d "$SELF_APK" > "$SELF_LOG" 2>&1
   sleep 8
@@ -270,8 +327,31 @@ reinstall_self() {
   if alive; then log "本地重装后进程已起"; else log "本地重装后进程未起，等下一轮"; fi
 }
 
-# 1.5.0-beta5：硬恢复前先做一次无损重绑（只摘/回自己的条目）。
-# 成功就不 force-stop；这是 beta4 自杀循环的第一道闸。
+# 滚动 24h 内最多 3 次本地重装（与 hard_recover_allowed 同一套时间戳账本写法）。
+self_reinstall_allowed() {
+  now=$(date +%s 2>/dev/null); [ -n "$now" ] || return 0
+  [ -f "$SELFHIST" ] || : > "$SELFHIST"
+  tmp="$SELFHIST.tmp"
+  : > "$tmp" 2>/dev/null
+  n=0
+  while read -r ts; do
+    [ -n "$ts" ] || continue
+    if [ $((now - ts)) -lt 86400 ]; then
+      echo "$ts" >> "$tmp" 2>/dev/null
+      n=$((n + 1))
+    fi
+  done < "$SELFHIST"
+  mv "$tmp" "$SELFHIST" 2>/dev/null
+  [ "$n" -lt 3 ]
+}
+
+# 1.5.0-beta5：硬恢复前先做一次无损重绑。成功就不 force-stop；这是 beta4 自杀循环的第一道闸。
+# 1.5.4.33：只「补名单 + enabled=1」，不再摘/回自己的条目——那是对共享名单的
+# read-modify-write，会与迪加 b1 的写回互相覆盖（迪友桌面偶发丢无障碍的来源之一），
+# 且半绑态下摘/回实测无效（1.4.91/1.4.92）。
+# 1.5.4.35：实测把「半绑」拆成两种坏态后分治——Binding 悬空时翻名单确实无效；
+# 但「既不 Bound 也不 Binding」时 AMS 没有待处理 bind，只有翻名单才会触发重绑
+# （实车 20:10:52 翻转 → 20:10:58 Bound；此前 1.5.4.34 在这个态上死锁 2 分钟）。
 soft_rebind_a11y() {
   alive || return 1
   cur=$(settings get secure enabled_accessibility_services 2>/dev/null)
@@ -284,19 +364,51 @@ soft_rebind_a11y() {
     esac
     log "硬恢复前发现不在名单，先合并写回"
     settings put secure enabled_accessibility_services "$new" >/dev/null 2>&1
-    settings put secure accessibility_enabled 1 >/dev/null 2>&1
-    sleep 2
-    a11y_bound && return 0
-    cur="$new"
+  elif [ "$(settings get secure accessibility_enabled 2>/dev/null)" = "1" ]; then
+    if a11y_binding; then
+      log "名单已含本服务且 enabled=1，Binding 悬空时翻名单无效（不摘除）"
+      return 1
+    fi
+    # 进程刚起 10s 内不翻：给系统自然绑定留时间，也避开点火后 startAccOn 的拦截窗口。
+    age=$(process_age_sec)
+    if [ "$age" -ge 0 ] && [ "$age" -lt 10 ]; then
+      log "进程仅 ${age}s，先等系统自然绑定"
+      return 1
+    fi
+    flip_a11y_list
+    return $?
   fi
-  without=$(printf %s "$cur" | sed -e "s#$A11Y_SHORT:##" -e "s#:$A11Y_SHORT##" -e "s#$A11Y:##" -e "s#:$A11Y##")
-  [ "$without" = "$cur" ] && without=""
-  log "硬恢复前先温和重绑"
-  settings put secure enabled_accessibility_services "$without" >/dev/null 2>&1
-  sleep 2
-  settings put secure enabled_accessibility_services "$cur" >/dev/null 2>&1
   settings put secure accessibility_enabled 1 >/dev/null 2>&1
   sleep 2
+  a11y_bound
+}
+
+# 1.5.4.35：既不在 Bound 也不在 Binding —— AMS 没有任何待处理的 bind，只有名单变更事件才会
+# 触发 updateServicesLocked → bindLocked。只翻自己一条：先写「去掉自己的其余名单」（其余服务
+# 保持 enabled，AMS 不会解绑它们——实车两次翻转迪+方控/迪友桌面始终 Bound），再把自己放回最前。
+# 两次写入间留 1 秒让 AMS 处理完变更；其余名单为空时不翻（那会短暂关掉整机无障碍）。
+flip_a11y_list() {
+  now=$(date +%s 2>/dev/null); [ -n "$now" ] || return 1
+  last=$(cat "$FLIPSTAMP" 2>/dev/null); [ -n "$last" ] || last=0
+  if [ $((now - last)) -lt 10 ]; then
+    log "名单刚翻过($((now - last))s 前)，不重复翻"
+    return 1
+  fi
+  cur=$(settings get secure enabled_accessibility_services 2>/dev/null)
+  case "$cur" in null|"") return 1 ;; esac
+  others=""
+  oldifs=$IFS; IFS=:
+  for x in $cur; do
+    [ "$x" = "$A11Y" ] || [ "$x" = "$A11Y_SHORT" ] || others="${others:+$others:}$x"
+  done
+  IFS=$oldifs
+  [ -n "$others" ] || { log "名单里只有本服务，不翻转（避免关掉整机无障碍）"; return 1; }
+  echo "$now" > "$FLIPSTAMP" 2>/dev/null
+  log "既不在 Bound 也不在 Binding，翻转本服务名单项触发系统重绑"
+  settings put secure enabled_accessibility_services "$others" >/dev/null 2>&1
+  sleep 1
+  settings put secure enabled_accessibility_services "$A11Y_SHORT:$others" >/dev/null 2>&1
+  sleep 4
   a11y_bound
 }
 
@@ -315,7 +427,10 @@ hard_recover_allowed() {
     fi
   done < "$HEALHIST"
   mv "$tmp" "$HEALHIST" 2>/dev/null
-  [ "$n" -lt 1 ]
+  # 1.5.4.37：由 1 次/10min 放宽到 2 次/10min。实车 20:33:44 确认悬空后，
+  # 因 20:24 那次刚用过额度，force-stop 被卡到 20:34:14（白等 36s）。
+  # 悬空只有在 10s 年龄门槛后才动手，且 force-stop 后 12s 复核，不会自激。
+  [ "$n" -lt 2 ]
 }
 
 record_hard_recover() {
@@ -340,21 +455,11 @@ hard_recover() {
     log "无障碍已绑定，跳过硬恢复(wait=${wait_s}s)"
     return 0
   fi
-
-  # 先无损重绑（两次快速尝试）；成功则本次不杀进程。
-  if soft_rebind_a11y; then
+  if acc_off; then
     rm -f "$HEAL" "$STAMP" 2>/dev/null
-    log "温和重绑成功，跳过硬恢复(wait=${wait_s}s)"
+    log "ACC OFF，跳过硬恢复(wait=${wait_s}s)"
     return 0
   fi
-  log "第 1 次温和重绑未成功，1 秒后重试"
-  sleep 1
-  if soft_rebind_a11y; then
-    rm -f "$HEAL" "$STAMP" 2>/dev/null
-    log "第 2 次温和重绑成功，跳过硬恢复(wait=${wait_s}s)"
-    return 0
-  fi
-  log "两次温和重绑均未成功，进入硬恢复判断"
 
   # 进程已经不在时，force-stop 没有意义；只拉起，不制造一次假“自杀”。
   if ! alive; then
@@ -364,26 +469,42 @@ hard_recover() {
     return 0
   fi
 
-  # 进程刚起不足 5 分钟：force-stop 只会打断正在建立的绑定。
-  # beta5 实车 13:12:19 拉起、13:12:45 被硬恢复，通知监听随即解绑，歌词空 10 分钟。
+  # 1.5.4.36：坏态分治的顺序也要分。Binding 悬空时两次温和重绑 100% 无效
+  # （实车 20:22:55/20:23:07/20:23:27 每轮 4 次判定全空跑），所以先判悬空再决定：
+  # 悬空 → 不做温和重绑，直接进 force-stop 分支；非悬空 → 才走两次温和重绑。
   age=$(process_age_sec)
-
-  # 休眠唤醒后 AMS 可能只留下 Binding 悬空条目，ServiceRecord 已被清掉。
-  # 这种状态 force-stop 与 settings 重写都无效，只有重装同版本 APK 能重建绑定；
-  # 先等进程起 60 秒（冷启动通常已自然绑定），再交给本地重装。
+  stuck=0
   if a11y_binding; then
-    if [ "$age" -ge 0 ] && [ "$age" -lt 60 ]; then
+    stuck=1
+    # 进程刚起 10s 内先等：此时 Binding 还可能是正常绑定在建立（正常 1–2s 完成）。
+    # 1.5.4.35 用 60s，实车 20:23:44 还在等，整个坏态拖了 90s。
+    if [ "$age" -ge 0 ] && [ "$age" -lt 10 ]; then
       rm -f "$HEAL" "$STAMP" 2>/dev/null
-      log "无障碍仍在 Binding services 且进程仅 ${age}s，等下一轮软重绑"
+      log "A11Y 停在 Binding services，进程仅 ${age}s，等 10s 后再判"
       return 0
     fi
-    rm -f "$HEAL" "$STAMP" 2>/dev/null
-    log "无障碍仍在 Binding services，执行本地重装修复"
-    reinstall_self
-    return 0
+    log "A11Y 停在 Binding services（悬空），跳过温和重绑直接 force-stop"
+  else
+    # 先无损重绑（两次快速尝试）；成功则本次不杀进程。
+    if soft_rebind_a11y; then
+      rm -f "$HEAL" "$STAMP" 2>/dev/null
+      log "温和重绑成功，跳过硬恢复(wait=${wait_s}s)"
+      return 0
+    fi
+    log "第 1 次温和重绑未成功，1 秒后重试"
+    sleep 1
+    if soft_rebind_a11y; then
+      rm -f "$HEAL" "$STAMP" 2>/dev/null
+      log "第 2 次温和重绑成功，跳过硬恢复(wait=${wait_s}s)"
+      return 0
+    fi
+    log "两次温和重绑均未成功，进入硬恢复判断"
   fi
 
-  if [ "$age" -ge 0 ] && [ "$age" -lt 300 ]; then
+  # 进程刚起不足 5 分钟：force-stop 只会打断正在建立的绑定。
+  # beta5 实车 13:12:19 拉起、13:12:45 被硬恢复，通知监听随即解绑，歌词空 10 分钟。
+  # Binding 悬空不受此限：上面的 10s 门槛已经把刚拉起的进程保护过了。
+  if [ "$stuck" != 1 ] && [ "$age" -ge 0 ] && [ "$age" -lt 300 ]; then
     rm -f "$HEAL" "$STAMP" 2>/dev/null
     log "进程启动仅 ${age}s（<300s），拒绝 force-stop，交给下一轮软重绑"
     return 0
@@ -391,7 +512,7 @@ hard_recover() {
 
   if ! hard_recover_allowed; then
     rm -f "$HEAL" "$STAMP" 2>/dev/null
-    log "硬恢复限流：10 分钟内已 1 次，跳过(wait=${wait_s}s)"
+    log "硬恢复限流：10 分钟内已 2 次，跳过(wait=${wait_s}s)"
     return 0
   fi
 
@@ -413,10 +534,17 @@ hard_recover() {
     sleep 2
     alive && log "硬恢复：TICK 拉起成功" || log "硬恢复：拉起失败，等下一轮"
   fi
-  sleep 8
+  # 实车 force-stop → Bound 用了 21s（19:57:45 → 19:58:06）；等够再判，别把还在建的绑定当失败。
+  sleep 12
   if a11y_bound; then log "硬恢复成功：a11y 已绑定"; return 0; fi
-  # 不再第二次 force-stop：第一次杀进程已经把包置为 stopped，8 秒内再杀一次只会
-  # 把刚起来的进程重新打断，AMS 更不会重建绑定。交给下一轮 ensure_a11y 温和重绑。
+  # 不再第二次 force-stop：第一次杀进程已经把包置为 stopped，再杀一次只会
+  # 把刚起来的进程重新打断，AMS 更不会重建绑定。
+  # 悬空条目仍在（force-stop 没清掉）才用重装兜底；其余交给下一轮按坏态分治。
+  if a11y_binding; then
+    log "硬恢复后仍 Binding 悬空，本地重装兜底（30min 冷却 / 24h 最多 3 次）"
+    reinstall_self
+    return 0
+  fi
   log "硬恢复后仍未绑定，留给下一轮 ensure_a11y 温和重绑"
   return 0
 }
@@ -473,8 +601,16 @@ if [ "$1" = "loop" ]; then
     mkdir "$LOCK" 2>/dev/null || { log "拿锁失败，本实例退出"; exit 0; }
   fi
   echo $$ > "$LOCK/pid" 2>/dev/null
+  # 1.5.4.37：实车 20:33:39 起日志每行出现两次 → 两个实例同时跑。mkdir 抢锁有 TOCTOU：
+  # 两个新实例同时判「旧 pid 已死」，各自 rm -rf + mkdir 都能成功 → 两把「锁」。
+  # 写完 pid 后隔 1s 复核归属，并让退出只摘自己的锁。
+  sleep 1
+  if [ "$(cat "$LOCK/pid" 2>/dev/null)" != "$$" ]; then
+    log "抢锁冲突（pid 已被改写），本实例退出"
+    exit 0
+  fi
   echo $$ > "$PIDFILE"
-  trap "rm -rf $LOCK; rm -f $PIDFILE; exit 0" EXIT INT TERM
+  trap '[ "$(cat $LOCK/pid 2>/dev/null)" = "$$" ] && rm -rf $LOCK; [ "$(cat $PIDFILE 2>/dev/null)" = "$$" ] && rm -f $PIDFILE; exit 0' EXIT INT TERM
   trimlog
   log "===== LOOP START pid=$$ ====="
   ensure_process
