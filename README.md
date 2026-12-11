@@ -18,6 +18,7 @@ DiLink 4.0（Android 10）车机应用：主屏全屏手势 + 仪表屏自绘卡
 - `apk/lingshou-1.5.4.6.apk` — 1.5.4.6 历史版本（保留）
 - `apk/lingshou-1.5.3.apk` — 1.5.3 历史版本（保留）
 - `apk/SHA256SUMS.txt` — APK 校验值
+- [`VERSION_HISTORY.md`](VERSION_HISTORY.md) — 公开版逐版变更与踩坑记录
 
 | 项 | 值 |
 |---|---|
@@ -126,6 +127,7 @@ export LS_PUBLIC_KEY_PASSWORD=...
 apk/        公开包与 SHA256
 source/     公开版 Gradle 工程
 CHANGELOG.md
+VERSION_HISTORY.md
 ```
 
 内部交接文档、远程 relay 工具不在此仓库。

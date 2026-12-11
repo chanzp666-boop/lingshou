@@ -1,5 +1,7 @@
 # 变更记录
 
+> 按版本看「做了什么 / 遇到什么坑 / 怎么收口」，见 [`VERSION_HISTORY.md`](VERSION_HISTORY.md)；本文件保留完整发布记录。
+
 ## 1.5.4.46（versionCode 2698，2026-11-29）
 
 - **版本**：`versionCode 2698` / `versionName 1.5.4.46`；包名 `com.byd.ls`，使用独立公开 release 签名。公开 code 2698 保证已装 1.5.4.6 / 2697 可直接覆盖升级。
