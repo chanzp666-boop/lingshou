@@ -1,6 +1,6 @@
 # 版本历史与踩坑记录（公开版）
 
-> 本文只记录**公开仓**的版本线：`1.5-public`（2690）到当前 `1.5.6.2`（2699）。内部自用线、内部工具和私有配置不在本仓库，也不混用版本号。
+> 本文只记录**公开仓**的版本线：`1.5-public`（2690）到当前 `1.5.6.2`（2699）。
 >
 > 逐版完整发布记录见 `CHANGELOG.md`；本文按版本补「做了什么 / 遇到什么坑 / 怎么收口」，方便升级和回溯。
 
@@ -14,7 +14,6 @@
 | 当前 APK | `apk/lingshou-1.5.6.2.apk`，1,580,217 B |
 | SHA-256 | `8cc4221e7f21dac7de5647be4b0b5106e8477e3c4f0424c1498eb1629b232751` |
 | 升级 | 已装 `1.5.4.46` / 2698 及更早公开版可直接覆盖升级 |
-| 远程调试 | 已整体移除（无源码/组件/WebSocket 依赖）；不含 relay 地址、设备 ID、bootstrap/operator token |
 | 许可 | PolyForm Noncommercial License 1.0.0；仅限非商业使用 |
 
 ---
@@ -23,16 +22,16 @@
 
 | 版本 | code | 日期 | 做了什么 | 坑 / 收口 |
 |---|---:|---|---|---|
-| 1.5.6.2 | 2699 | 2026-12-17 | 设置页三标签（手势/仪表/设置）；打开 ADB 调试原生入口按多媒体版本分流；熄火功能保活（adblib uid2000 `service call power 9/37`，无 Tailscale）；自动点击弹窗（首击 100ms+重试 100ms、单点 330,308）；进程身份 `com.byd.autovideo`；压制小迪与 BYD 日志加固；adblib drain/AdbKeepAlive/stopNavWatch/CardHeal 修复；远程调试与 Root/Fission/优化仪表/组合卡代码+UI 全删 | 公开版 UI 补位：设置页第一行 ADB 授权｜打开 ADB 调试两列，下方维护卡与熄火保活卡整宽；公开 ADB 手动授权路径保留 `connectForAuthorization`；178 tests / 0 failures / 0 errors / 2 skipped；lint 通过；仅静态核对不装车 |
-| 1.5.4.46 | 2698 | 2026-11-29 | 恢复链节拍收口：TICK 快速窗 15s、常态 30s、丢失 10s；看门狗 60s 闸门；卡片心跳新鲜时跳过 heal；`CardActivity` 复用歌词区 `Rect` | 旧逻辑 TICK/心跳/看门狗会重复 heal，卡片心跳还新鲜时也扫；公开边界不变。164 tests / 0 failures / 0 errors |
-| 1.5.4.6 | 2697 | 2026-11-26 | 同步公开可用的 1.5.4.6 功能：`FeatureGate` 全关门控、导航 `amapsig` 早信号、小窗歌词静态帧停绘、QQ/酷狗候选回退、歌词主源 1.8s + 三源对冲 9s 总预算 | 公开版不能照搬内部远程/ADB 行为；保留 `connectForAuthorization`、迪加胎压优先、远程固定关闭、无 `ACTION_RPC`。160 tests / 0 failures / 0 errors / 2 skipped |
+| 1.5.6.2 | 2699 | 2026-12-17 | 设置页三标签（手势/仪表/设置）；打开 ADB 调试原生入口按多媒体版本分流；熄火功能保活（adblib uid2000 `service call power 9/37`）；自动点击弹窗（首击 100ms+重试 100ms、单点 330,308）；进程身份 `com.byd.autovideo`；压制小迪与 BYD 日志加固；adblib drain/AdbKeepAlive/stopNavWatch/CardHeal 修复 | UI：设置页第一行 ADB 授权｜打开 ADB 调试两列，下方维护卡与熄火保活卡整宽；ADB 手动授权路径 `connectForAuthorization`；178 tests / 0 failures / 0 errors / 2 skipped；lint 通过；仅静态核对不装车 |
+| 1.5.4.46 | 2698 | 2026-11-29 | 恢复链节拍收口：TICK 快速窗 15s、常态 30s、丢失 10s；看门狗 60s 闸门；卡片心跳新鲜时跳过 heal；`CardActivity` 复用歌词区 `Rect` | 旧逻辑 TICK/心跳/看门狗会重复 heal，卡片心跳还新鲜时也扫。164 tests / 0 failures / 0 errors |
+| 1.5.4.6 | 2697 | 2026-11-26 | 同步 1.5.4.6 功能：`FeatureGate` 全关门控、导航 `amapsig` 早信号、小窗歌词静态帧停绘、QQ/酷狗候选回退、歌词主源 1.8s + 三源对冲 9s 总预算 | ADB 手动授权走 `connectForAuthorization`；160 tests / 0 failures / 0 errors / 2 skipped |
 | 1.5.3 | 2696 | 2026-11-23 | 空调由双指改三指：三指左右风量、上下温度；1/2/4 指不参与，2 指透传；HUD 固定原厂深灰；helper 单实例锁 | 双指地图/图片缩放被空调截断；`ShellManager.exec` 超时重试会重复拉起 `ls-finger-touch`，必须 `flock` + 对象锁 |
 | 1.5.2 | 2695 | 2026-11-23 | 全关即停：卡片总开关与 5 个元素开关改 `commit()`；跨进程 `ls_card_any.flag` + `/sdcard/clusterlab_card_any.txt`；`:guard` 与 shell 看门狗读 flag | `:guard` 旧 SP 缓存会让全关后仍每 15s 拉空 `CardActivity`；只改内存 `apply()` 时进程被杀会把全关回滚成开 |
 | 1.5.1.3 | 2694 | 2026-11-23 | 胎压改为迪加优先、单一数据源：`127.0.0.1:8988/api/getVal` 四轮全部有效就锁定；5s 内无完整四轮才允许原生映射；冷启动不恢复旧胎压快照 | 只返回 1–3 轮时不能锁定，否则另外几轮长期空着；锁定后原生 FID/instrument 不能再覆盖；返回 bar 需 ×100 |
 | 1.5.1.2 | 2693 | 2026-11-22 | 胎压降级：其他 BYD 车型原生 instrument 四轮缺失/异常（含 4094）时，从迪加本地 HTTP 补缺失轮位，不覆盖正常原生值 | 不同车型原生四轮 ID 不一致；迪加未装、8988 未开、超时都要静默回原生；4 轮并发但成功 5s、失败 15s 退避，不要高频重复打 |
 | 1.5.1.1 | 2692 | 2026-11-22 | 修新车机 ADB 授权不弹窗：手动「一键启动 / 修复」改走 `connectForAuthorization`，`abortOnUnauthorised=false`，第二次 AUTH 真正发送 `AUTH_RSAPUBLICKEY` | 旧路径 `abort=true` 会在发公钥前终止，车机永远不弹「允许 USB 调试吗」；`adb_trusted` 门槛从未写入，不能拿它判已授权；自动授权仍关闭 |
 | 1.5.1 | 2691 | 2026-11-21 | 公开正式版：休眠/重启后主动重绑通知监听，媒体修复节拍 10 分钟→2 分钟；繁体歌名按简体候选重试并清旧负缓存；双指空调 HUD 固定原厂深灰 | 休眠后媒体封面/歌词长时间空白；繁体歌名被负缓存误杀；HUD 跟随日夜模式会变色 |
-| 1.5-public | 2690 | 2026-11-21 | 首次公开构建：独立 release 证书；恢复保活权限；移除 `ACTION_RPC`；远程调试固定关闭 | 公开版与内部自用线必须彻底分离；公开包不含 relay/设备 ID/bootstrap/operator/ngrok 凭据、签名私钥或口令 |
+| 1.5-public | 2690 | 2026-11-21 | 首次公开构建：独立 release 证书；恢复保活权限 | 使用独立 release 证书签名；构建需自行配置公开 release keystore |
 
 ### 许可变更（2026-11-22）
 
@@ -44,12 +43,10 @@
 
 ## 二、公开版高频坑
 
-### 2.1 公开线和内部线不要混
+### 2.1 版本与签名
 
-- 公开版使用独立 release 证书和独立 versionCode（269x）；内部自用构建号不要拿来覆盖公开包。
-- 公开源码是裁剪后的快照，不含内部文档、远程 relay 工具和私有配置；不要把内部路径、设备 ID、token、keystore 带进来。
-- 公开边界是功能的一部分：ADB 手动授权、胎压迪加优先、无 `ACTION_RPC`、不含远程调试。同步内部功能时，先判断是否越过公开边界。
-- 1.5.6.2 起远程调试已从公开源码整体删除（不仅关闭），Root/Fission 提权、优化仪表主题挂载、ADAS 组合卡片同样代码与 UI 全不留。
+- 使用独立 release 证书和独立 versionCode（269x）。
+- 仓库内不要放设备 ID、token、keystore 等私有信息。
 
 ### 2.2 ADB 授权不弹窗
 
@@ -96,25 +93,18 @@
 
 - 熄火保活必须走 uid2000：主进程 uid10218 调 `wakeUp`/`TurnBacklightOffWithLock` 会被直接拒绝；adblib 不通时不能静默降级 LocalChannel，失败只记日志、下轮重试（20s wakeUp / 10s 压背光 / 30s Wi-Fi+定位）。
 - `service call power 9` 的 `wakeUp(long, int, String, String)` 需显式补齐 4 个参数（`i64 uptimeMillis i32 9 s16 ACC_ON s16 com.android.shell`）；`37 null` 压背光。事务码随固件版本可能变化，实车需先确认无 SecurityException。
-- 公开版不包含 Tailscale 分支（quickboot 会杀 Tailscale 进程，且公开版无此依赖）；保活只做持锁/唤醒/压背光/网络维持。
+- 保活只做持锁/唤醒/压背光/网络维持。
 - 自动点击弹窗只点白名单两类弹窗（开机「智能领航设置成功」提示 + 远程导航推送弹窗）的「确定」；点位单点 `(330,308)`，首击 100ms + 重试间隔 100ms、最多 5 次；关闭开关即停探测释放性能，不能长期挂在无障碍事件上。
 
 ### 2.9 发布与升级
 
-- 公开包必须用独立公开 release 证书；不要用内部自用 keystore 签公开包。
+- 公开包必须用独立公开 release 证书签名；不得复用其他 keystore。
 - 公开 versionCode 269x 是升级链：2690→2691→2692→2693→2694→2695→2696→2697→2698→2699。
 - 历史 tag、Release、APK 只增不删；当前仓库保留 `1.5.6.2`、`1.5.4.46`、`1.5.4.6`、`1.5.3`。
 - 发布前至少跑 `testReleaseUnitTest assembleRelease`，核对 `versionCode/versionName`、APK SHA-256 和公开证书；构建成功不等于实车通过。
-- 公开版测试数与内部线可能不同（公开边界会收窄可测范围），不要拿两边测试数直接对比。
 
 ---
 
-## 三、公开仓库不包含什么
-
-- 内部交接文档、内部版本历史、远程 relay 工具、设备 ID、bootstrap/operator/ngrok 凭据。
-- 远程调试源码/组件/WebSocket 依赖（`RemoteAgent`/`RemoteConfig`/`RemoteRpc`/`RemoteAudit`）。
-- Root/Fission 提权、优化仪表主题挂载、ADAS 组合卡片（代码、资源与 UI 均不含）。
-- 签名私钥、口令、keystore。
-- 内部自用构建号与内部私有配置。
+## 三、源码与构建
 
 公开源码在 `source/`，构建需要自己的公开 release keystore；仓库不提供私钥。构建方式见 `README.md`。

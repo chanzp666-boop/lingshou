@@ -28,17 +28,15 @@ DiLink 4.0（Android 10）车机应用：主屏全屏手势 + 仪表屏自绘卡
 | 大小 | 1,580,217 B |
 | SHA-256 | `8cc4221e7f21dac7de5647be4b0b5106e8477e3c4f0424c1498eb1629b232751` |
 | 签名 | 独立公开 release 证书，证书 SHA-256 `3920e540903d9be162d43c534c5cb8d0fc7c611c07d5036fd6e0176661780843` |
-| 远程调试 | 已整体移除源码、组件与 WebSocket 依赖，不含 relay 地址、bootstrap、operator token |
 
 ## 1.5.6.2 设置页三标签 / 熄火保活 / 自动点击弹窗
 
 - 主界面改为 **手势 / 仪表 / 设置** 三标签：手势页保留核心开关、边缘宽度、灵敏度、投屏开关、运行状态、自动点击弹窗；仪表页左列仪表卡片/音乐、右列油耗/胎压；设置页第一行两列（ADB 权限授权｜打开 ADB 调试），下方维护卡（日志 / 压制小迪 / BYD 日志）与熄火保活卡整宽顺排。
-- **打开 ADB 调试**：新增原生入口，按多媒体版本分流（旧固件 `ADBSettingsActivity`，新固件 `LogControlAndTestToolsActivity`）；ADB 授权文案统一为「一键获取ADB」；公开版手动授权路径不变（`connectForAuthorization`，`abortOnUnauthorised=false`）。
-- **熄火功能保活**：ACC OFF 时主进程持 `PARTIAL_WAKE_LOCK`，每 20s 经 adblib(uid2000) 调 `service call power 9`（`wakeUp`），每 10s 调 `service call power 37 null` 压回背光，每 30s 补 Wi-Fi/定位；不静默降级 LocalChannel；公开版不含 Tailscale 分支。
+- **打开 ADB 调试**：新增原生入口，按多媒体版本分流（旧固件 `ADBSettingsActivity`，新固件 `LogControlAndTestToolsActivity`）；ADB 授权文案统一为「一键获取ADB」，手动授权走 `connectForAuthorization`（`abortOnUnauthorised=false`）。
+- **熄火功能保活**：ACC OFF 时主进程持 `PARTIAL_WAKE_LOCK`，每 20s 经 adblib(uid2000) 调 `service call power 9`（`wakeUp`），每 10s 调 `service call power 37 null` 压回背光，每 30s 补 Wi-Fi/定位；不静默降级 LocalChannel。
 - **自动点击弹窗**：白名单只认开机「智能领航设置成功」提示与远程导航推送弹窗，点「确定」（首击 100ms + 重试 100ms、单点 330,308、最多 5 次）；手势页右列底部开关，关闭即停止探测并释放性能。
 - **进程身份与维护**：主进程名 `com.byd.autovideo`（包名仍 `com.byd.ls`），看门狗/native/ADB 判活同步适配；新增「压制小迪」开关与 BYD 诊断日志加固（开机/亮屏重放状态）。
 - **稳定性修复**：adblib drain 200ms 截断慢命令修复；`AdbKeepAlive` 空闲重连假失败修复；`stopNavWatch` 精确匹配 `^ls-nav$`；`CardActivity` 熄屏自愈判定回退 app 上下文；清理死代码。
-- **公开边界**：远程调试整包源码/组件/WebSocket 依赖已删除，无 `ACTION_RPC`；不含 Root/Fission 提权、优化仪表主题挂载、ADAS 组合卡片；ADB 手动授权、胎压 `TyreSource` 迪加优先、全关门控保留。
 - 构建验证：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**178 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；APK `versionCode=2699`、`versionName=1.5.6.2`；公开证书 SHA-256 与旧公开包一致；本轮仅静态核对不装车。
 
 ## 1.5.4.46 恢复链节拍收口（历史）
@@ -46,7 +44,6 @@ DiLink 4.0（Android 10）车机应用：主屏全屏手势 + 仪表屏自绘卡
 - 恢复链节拍按状态分档：TICK 快速窗 15s、常态 30s、丢失 10s；看门狗 60s 闸门；卡片心跳新鲜时跳过 heal，减少无效轮询。
 - `CardActivity` 复用歌词区 `Rect`，避免每帧新建对象；恢复链与渲染链保持解耦。
 - 保留 1.5.4.6 的全关门控、导航 `amapsig` 早信号、小窗歌词静态帧停绘、QQ/酷狗歌词候选回退。
-- 公开边界未改：ADB 手动授权走 `connectForAuthorization`（`abortOnUnauthorised=false`）；胎压由 `TyreSource` 优先迪加 `127.0.0.1:8988`、5s 无完整四轮才回退原生映射；远程调试固定关闭，无 `ACTION_RPC`。
 - 构建验证：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**164 tests / 0 failures / 0 errors**；APK `versionCode=2698`、`versionName=1.5.4.46`。
 
 ## 1.5.4.6 功能基线（历史）
@@ -56,7 +53,6 @@ DiLink 4.0（Android 10）车机应用：主屏全屏手势 + 仪表屏自绘卡
 - 导航识别改用 helper 从 `AmapService` 提取 `mIsBYDMapNaving` 早信号；信号失效才进入像素兜底，减少每秒截屏，小窗/大窗切换更快。
 - 小窗歌词只在行号或文本变化时重绘，静止帧不再触发整层重建。
 - QQ/酷狗歌词按“同名 + 同时长（±1.5s）”回退候选，首选版本无歌词时继续取可用版本，修复《壁上观》等被优选候选误杀的问题。
-- 公开版保留原有独立边界：ADB 手动授权仍走 `connectForAuthorization`（`abortOnUnauthorised=false`）；胎压仍由 `TyreSource` 优先迪加 `127.0.0.1:8988`、5s 无完整四轮才回退原生映射；远程调试固定关闭，无 `ACTION_RPC`。
 - 构建验证：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**160 tests / 0 failures / 0 errors / 2 skipped**；APK `versionCode=2697`、`versionName=1.5.4.6`。
 
 ## 1.5.3 三指空调与深浅跟随
@@ -110,16 +106,13 @@ DiLink 4.0（Android 10）车机应用：主屏全屏手势 + 仪表屏自绘卡
 ## 功能与权限
 
 - 公开版手势、仪表卡片、媒体、空调、无障碍、看门狗逻辑与历史公开版一致；1.5.1.1 的 ADB 授权修复、1.5.1.2 的胎压降级、1.5.1.3 的胎压优先迪加、1.5.2 的全关即停修复、1.5.3 的三指空调与 helper 单实例锁、1.5.4.6 的全关门控/导航早信号/歌词优化、1.5.4.46 的恢复链节拍收口、1.5.6.2 的设置页三标签/熄火保活/自动点击弹窗/进程身份均已包含在当前包。
-- 远程调试已整体移除：不包含 `RemoteAgent`/`RemoteConfig`/`RemoteRpc` 源码、Manifest 组件与 WebSocket 依赖，不再读取或连接任何外部 relay 地址。
-- `com.byd.ls.action.RPC` 广播入口已移除；`LocalActionReceiver` 不导出，`RestartReceiver` 只接收 `com.byd.ls.action.RESTART`。
-- 公开版不包含 Root/Fission 提权、优化仪表主题挂载、ADAS 组合卡片（UI 与代码均已去除）。
+- `LocalActionReceiver` 不导出，`RestartReceiver` 只接收 `com.byd.ls.action.RESTART`。
 - 保留 `WAKE_LOCK`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`，保持与历史公开版一致，减少 OEM 后台策略差异。
 - 一键获取 ADB 授权要求用户打开车机 ADB、确认 RSA；`WRITE_SECURE_SETTINGS`、`DUMP` 需要 ADB 授权后才能使用。
-- 公开包不含 relay 配置、设备 ID、bootstrap/operator/ngrok 凭据、签名私钥或口令。
 
 ## 源码
 
-`source/` 是公开版源码快照，已移除内部文档、远程运维工具和私有配置。构建要求：
+`source/` 是公开版源码快照。构建要求：
 
 ```bash
 cd source
@@ -142,8 +135,6 @@ source/     公开版 Gradle 工程
 CHANGELOG.md
 VERSION_HISTORY.md
 ```
-
-内部交接文档、远程 relay 工具不在此仓库。
 
 ## 许可协议
 

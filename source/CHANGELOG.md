@@ -3,11 +3,10 @@
 - **版本**：`versionCode 2699` / `versionName 1.5.6.2`；公开 code 2699 保证已装 1.5.4.46 / 2698 可覆盖升级。
 - **设置页三标签**：手势 / 仪表 / 设置；设置页第一行两列（ADB 权限授权｜打开 ADB 调试），下方维护卡与熄火保活卡整宽顺排，不留空白列。
 - **打开 ADB 调试**：按多媒体版本分流原生设置页；ADB 授权文案「一键获取ADB」，手动授权路径 `connectForAuthorization` 不变。
-- **熄火功能保活**：adblib(uid2000) `service call power 9`（20s wakeUp）/`37 null`（10s 压背光）+ 30s Wi-Fi/定位；不静默降级 LocalChannel；公开版无 Tailscale 分支。
+- **熄火功能保活**：adblib(uid2000) `service call power 9`（20s wakeUp）/`37 null`（10s 压背光）+ 30s Wi-Fi/定位；不静默降级 LocalChannel。
 - **自动点击弹窗**：白名单两类弹窗（开机智能领航提示 + 远程导航推送），首击 100ms + 重试 100ms、单点 (330,308)；手势页右列底部开关，关闭即停探测。
 - **进程身份与维护**：主进程 `com.byd.autovideo`；新增压制小迪开关（`readfd.dex`）与 BYD 诊断日志加固（`byd-log-toggle.sh`）。
 - **稳定性修复**：adblib drain 200ms 截断慢命令、AdbKeepAlive 空闲重连假失败、`stopNavWatch` 精确匹配 `^ls-nav$`、`CardActivity` 熄屏自愈判定回退、清理死代码与导出面。
-- **公开边界**：远程调试整包删除（含 WebSocket 依赖与 Manifest 服务）；无 `ACTION_RPC`；不含 Root/Fission、优化仪表主题挂载、ADAS 组合卡片。
 - **构建/验证**：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**178 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；APK 1,580,217 B，sha256 `8cc4221e7f21dac7de5647be4b0b5106e8477e3c4f0424c1498eb1629b232751`。
 - **产物**：`apk/lingshou-1.5.6.2.apk`；历史 `v1.5.4.46`、`v1.5.4.6`、`v1.5.3` 保留。
 
@@ -17,7 +16,6 @@
 - **恢复链**：TICK 快速窗 15s、常态 30s、丢失 10s；看门狗 60s 闸门；卡片心跳新鲜时跳过 heal。
 - **渲染**：`CardActivity` 复用歌词区 `Rect`，减少每帧对象分配。
 - **保留**：1.5.4.6 的全关门控、导航早信号、小窗歌词静态帧停绘、歌词候选回退。
-- **公开边界**：ADB 手动授权走 `connectForAuthorization`（`abortOnUnauthorised=false`）；胎压由 `TyreSource` 优先迪加 `127.0.0.1:8988`、5s 无完整四轮才回退原生映射；远程调试固定关闭，无 `ACTION_RPC`。
 - **构建/验证**：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**164 tests / 0 failures / 0 errors**；APK 1,522,254 B，sha256 `cb166aab09cfc095bc295a497b81732d06747243e3516519d7c9fda8a495d2d8`。
 - **产物**：`apk/lingshou-1.5.4.46.apk`；历史 `v1.5.4.6`、`v1.5.3` 保留。
 
@@ -29,7 +27,6 @@
 - **小窗歌词**：行号与文本未变化时不再重绘静态层，减少静止帧 CPU 与整层重建。
 - **歌词候选回退**：QQ/酷狗首选候选无词时，按同名且时长差 ≤1.5s 继续尝试其他候选，修复《壁上观》等误杀。
 - **歌词策略**：主源先行 1.8s，超时/未命中再启动三源对冲；总预算 9s；只有四源都干净返回“没有这首歌”才写 24h 负缓存。
-- **公开边界**：ADB 手动授权仍走 `connectForAuthorization`（`abortOnUnauthorised=false`）；胎压仍由 `TyreSource` 优先迪加 `127.0.0.1:8988`、5s 无完整四轮才回退原生映射；远程调试固定关闭，无 `ACTION_RPC`。
 - **构建/验证**：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**160 tests / 0 failures / 0 errors / 2 skipped**；APK 1,545,771 B，sha256 `a780f52120d6210cde7f2a0189000f6bf214aebfc3c1973e79ab4c6769385dcc`。
 - **产物**：`apk/lingshou-1.5.4.6.apk`；历史 `v1.5.2`、`v1.5.3` 保留。
 
@@ -51,7 +48,6 @@
 - **全关巡检**：`ClusterCardKeeper.heal()` 读 flag=0 直接跳过；shell `ls-watchdog.sh` 的 `ensure_card()` 同样在 `flag=0` 时返回，不再每 15s `am start-activity` 拉空 `CardActivity`。
 - **同步落盘**：卡片总开关与 5 个元素开关由 `apply()` 改 `commit()`；切完全关后进程被杀，重启不会把全关回滚成开。
 - **恢复**：重开任一卡片功能写 flag=1，`:guard` 与看门狗恢复卡片；全关保持无 CardActivity 窗口。
-- **边界**：远程调试仍固定关闭，无 `ACTION_RPC`。
 - **构建/验证**：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**159 tests / 0 failures / 0 errors / 2 skipped**；新增 `CardFlagDiskTest` 5 项。
 - **产物**：`apk/lingshou-1.5.2.apk`，**1,532,963 B**，sha256 `3420d2facf48ae6f5b209e39840486df811f233f888a959e5f246c7c4eb2fa70`。
 
@@ -92,14 +88,9 @@
 - **构建/验证**：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；152 个单测，0 失败 / 0 错误（2 跳过）。
 - **产物**：`apk/lingshou-1.5.1.apk`，**1,528,727 B**，sha256 `1cc6e0156ada88406a97d95fd336e5e9cb8ca12fa0af5967d7390b1b5624db42`。
 - **修复**：休眠/重启后主动重绑通知监听，媒体修复节拍缩到 2 分钟；繁体歌名转简体搜索并清一次旧负缓存；双指空调 HUD 固定原厂深灰。
-- **硬件/远程边界**：公开包远程调试固定关闭；不包含 `com.byd.ls.action.RPC`；远程 Agent 组件不可外部拉起。
-- **权限**：保留 `WAKE_LOCK`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`；移除 `ACTION_RPC`。
+- **权限**：保留 `WAKE_LOCK`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`。
 - **安装**：同一公开签名可直接升级。
-- **仓库**：旧 tag、旧 Release、旧 APK 已清理；只保留当前公开版。
 
 ## 1.5-public（versionCode 2690，2026-11-21）—— 首次公开版
 
-- 首次公开构建，独立 release 证书；恢复保活权限，移除 `ACTION_RPC`，远程调试固定关闭。
-- 清理旧历史、旧 tag、旧 Release、旧 APK 与内部文档。
-
-> 本公开仓只保留当前公开版；内部文档和远程运维工具不在此仓库。
+- 首次公开构建，独立 release 证书；恢复保活权限。

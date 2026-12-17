@@ -22,5 +22,5 @@
 ## 红线
 
 - 看门狗（`assets/ls-watchdog.sh`）与无障碍自愈（`A11yHealer` / `AccessibilityWatchdog`）结构改动必须实车回归后才算完成。
-- 密钥、keystore、token、设备 ID、relay 配置不入库；交接文档只记存放位置。
+- 密钥、keystore、token、设备 ID 等私有信息不入库。
 - 不改未授权的系统设置；不新增外部网络依赖。

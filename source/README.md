@@ -7,17 +7,15 @@ Android 10 车机应用：主屏全屏手势 + 仪表屏自绘卡片（油耗/�
 
 - `versionCode 2699` / `versionName 1.5.6.2`
 - 主进程名 `com.byd.autovideo`（`android:process`，仅进程名伪装；包名仍 `com.byd.ls`）。
-- 远程调试已整体移除：源码/组件/WebSocket 依赖均不存在，不读取或连接任何外部 relay 地址。
-- release 包不包含 `com.byd.ls.action.RPC` 导出广播；`LocalActionReceiver` 不导出，`RestartReceiver` 只接收 `com.byd.ls.action.RESTART`。
-- 不包含 Root/Fission 提权、优化仪表主题挂载、ADAS 组合卡片（代码、资源、UI 均无）。
+- `LocalActionReceiver` 不导出，`RestartReceiver` 只接收 `com.byd.ls.action.RESTART`。
 - 保留 `WAKE_LOCK`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 权限，保持与历史公开版一致。
 - 公开源码中 ADB 命令、无障碍组件、仪表卡片、通知监听、守护进程均按 `com.byd.ls` / `com.byd.autovideo` 解析。
 
 ## 1.5.6.2 设置页三标签 / 熄火保活 / 自动点击弹窗
 
 - 主界面改为 手势 / 仪表 / 设置 三标签；设置页第一行两列（ADB 权限授权｜打开 ADB 调试），下方维护卡（日志/压制小迪/BYD 日志）与熄火保活卡整宽顺排。
-- 「打开 ADB 调试」按多媒体版本分流原生设置页；ADB 授权文案「一键获取ADB」，公开版手动授权仍走 `connectForAuthorization`（`abortOnUnauthorised=false`）。
-- 熄火功能保活：ACC OFF 时主进程持 `PARTIAL_WAKE_LOCK`，经 adblib(uid2000) 每 20s `service call power 9`（wakeUp）、每 10s `service call power 37 null`（压背光）、每 30s 补 Wi-Fi/定位；不静默降级 LocalChannel；公开版无 Tailscale 分支。
+- 「打开 ADB 调试」按多媒体版本分流原生设置页；ADB 授权文案「一键获取ADB」，手动授权走 `connectForAuthorization`（`abortOnUnauthorised=false`）。
+- 熄火功能保活：ACC OFF 时主进程持 `PARTIAL_WAKE_LOCK`，经 adblib(uid2000) 每 20s `service call power 9`（wakeUp）、每 10s `service call power 37 null`（压背光）、每 30s 补 Wi-Fi/定位；不静默降级 LocalChannel。
 - 自动点击弹窗：仅白名单两类弹窗（开机「智能领航设置成功」提示 + 远程导航推送弹窗）点「确定」，首击 100ms + 重试 100ms、单点 (330,308)、最多 5 次；关闭开关即停探测。
 - 进程身份 `com.byd.autovideo` 同步到看门狗/native/adblib 判活；新增压制小迪开关（`readfd.dex`）与 BYD 诊断日志加固（`byd-log-toggle.sh`）。
 - 修复：adblib drain 200ms 截断慢命令、AdbKeepAlive 空闲重连假失败、`stopNavWatch` 精确匹配 `^ls-nav$`、`CardActivity` 熄屏自愈判定回退 app 上下文、清理死代码。
@@ -32,7 +30,6 @@ Android 10 车机应用：主屏全屏手势 + 仪表屏自绘卡片（油耗/�
 - 歌词主源先行 1.8s，超时或未命中再启动三源对冲；总预算 9s；只有四源都干净返回“没有这首歌”才写 24h 负缓存。
 - 导航优先使用 helper 从 `AmapService` 日志提取的 `mIsBYDMapNaving` 早信号；信号失效才进入像素兜底。
 - 小窗歌词行号/文本未变化时不再重绘静态层；QQ/酷狗按同名且时长差 ≤1.5s 回退候选，修复《壁上观》等被首选无词版本误杀的问题。
-- **公开专属边界未改**：ADB 手动授权走 `connectForAuthorization`（`abortOnUnauthorised=false`）；胎压由 `TyreSource` 优先迪加 `127.0.0.1:8988`、5s 无完整四轮才回退原生映射；无 `ACTION_RPC`（远程调试自 1.5.6.2 起已整体移除）。
 - 验证：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**164 tests / 0 failures / 0 errors**；`versionCode=2698`、`versionName=1.5.4.46`。
 
 ## 1.5.3 三指空调与深浅跟随
@@ -117,13 +114,6 @@ assets/           ls-watchdog.sh、ls-helper.apk、finger-touch、readfd.dex、b
 helper-native/    finger-touch 源码与构建说明
 tools/            构建脚本
 ```
-
-## 边界
-
-- 不含远程调试源码/组件/依赖与 relay/operator/bootstrap 配置；
-- 不包含 Root/Fission 提权、优化仪表主题挂载、ADAS 组合卡片；
-- 不包含内部交接文档、设备 ID、远程运维工具、keystore 或口令；
-- 旧版本、旧 tag、旧 Release 与旧 APK 不在本仓库保留。
 
 ## 许可协议
 

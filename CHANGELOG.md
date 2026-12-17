@@ -6,15 +6,14 @@
 
 - **版本**：`versionCode 2699` / `versionName 1.5.6.2`；包名 `com.byd.ls`，独立公开 release 签名。公开 code 2699 保证已装 `1.5.4.46` / 2698 及更早公开版可直接覆盖升级。
 - **设置页三标签**：主界面改为 手势 / 仪表 / 设置 三标签。手势页保留核心开关、边缘宽度、灵敏度、投屏开关、运行状态、自动点击弹窗；仪表页左列仪表卡片/音乐、右列油耗/胎压；设置页第一行两列（ADB 权限授权｜打开 ADB 调试），下方维护卡（日志 / 压制小迪 / BYD 日志）与熄火保活卡整宽顺排，不留空白列。
-- **打开 ADB 调试**：新增原生入口，按多媒体版本号分流：旧固件直达 `ADBSettingsActivity`，新固件走 `LogControlAndTestToolsActivity`；无法判定时按旧固件处理。ADB 授权文案统一为「一键获取ADB」，公开版手动授权路径不变（`connectForAuthorization`，`abortOnUnauthorised=false`）。
-- **熄火功能保活**：ACC OFF 时主进程持 `PARTIAL_WAKE_LOCK`，每 20s 经 adblib(uid2000) 调 `service call power 9`（`wakeUp`，WAKE_REASON_ACCON=9），每 10s 调 `service call power 37 null` 压回背光，每 30s 补 `svc wifi enable` + `location_mode 3`；不静默降级 LocalChannel，失败只记日志并下轮重试。**公开版去除 Tailscale 分支与相关死代码**，以 BootKeeper 实车验证节奏为准。
+- **打开 ADB 调试**：新增原生入口，按多媒体版本号分流：旧固件直达 `ADBSettingsActivity`，新固件走 `LogControlAndTestToolsActivity`；无法判定时按旧固件处理。ADB 授权文案统一为「一键获取ADB」，手动授权走 `connectForAuthorization`（`abortOnUnauthorised=false`）。
+- **熄火功能保活**：ACC OFF 时主进程持 `PARTIAL_WAKE_LOCK`，每 20s 经 adblib(uid2000) 调 `service call power 9`（`wakeUp`，WAKE_REASON_ACCON=9），每 10s 调 `service call power 37 null` 压回背光，每 30s 补 `svc wifi enable` + `location_mode 3`；不静默降级 LocalChannel，失败只记日志并下轮重试，以 BootKeeper 实车验证节奏为准。
 - **自动点击弹窗**：白名单只认开机「智能领航设置成功」提示与远程导航推送弹窗，点「确定」；首击延迟 100ms + 重试间隔 100ms、单点 (330,308)、最多 5 次，节点点击优先、手势兜底；手势页右列底部开关，关闭即停止探测并释放轮询/无障碍监听。
 - **进程身份与守护**：主进程按 `com.byd.autovideo` 运行（`ProcessIdentity`，包名仍为 `com.byd.ls`），`ls-watchdog.sh`、`lsguard.cpp`、`adblib` 判活改为按主进程 cmdline/uid 识别，避开 `:guard` 与旧同名进程；看门狗同步加固停止/拉起逻辑。
 - **维护能力**：新增「压制小迪」开关（`XiaodiSwitch` + `readfd.dex`，开机/亮屏保持 STOP，关闭恢复）；新增 BYD 诊断日志加固 `BydLogSwitch` + `byd-log-toggle.sh`（开机/亮屏重放状态，属性/txt 双写，设置页开关）。
 - **稳定性修复（1.5.6.1/1.5.6.2）**：adblib `drain` 200ms 截断慢命令修复（超时读尽、pendingClose 收尾）；`AdbKeepAlive` 空闲重连不再假探活失败/白等 2 秒；`stopNavWatch` 的 pkill 改精确匹配 `^ls-nav$` 避免误杀自身 shell；`CardActivity.scheduleSelfHeal` 熄屏判定用 `ClusterExec.ctx()` 回退，避免熄屏销毁后跳过判定；清理 `ClusterCardKeeper.resetForTest()` 死代码；`A11yHealer` 去除不可达旧分支；修复导出面。
-- **公开边界（代码与 UI 一并去除）**：远程调试整包源码（RemoteAgent/RemoteConfig/RemoteRpc/RemoteAudit 等）、Manifest 服务、WebSocket 依赖全部删除，构建不再含任何远程代码；`LocalActionReceiver` 不导出且无 `ACTION_RPC`，`RestartReceiver` 只保留 `com.byd.ls.action.RESTART`；不包含 Root/Fission 提权、优化仪表主题挂载、ADAS 组合卡片（`FeatureGate.combo`、10 张 combo 图、相关 FID 目录项均移除）；公开边界保留：ADB 手动授权、胎压 `TyreSource` 迪加优先、全关门控、helper 预编译资产随包（`ls-helper.apk` 41073 B）。
-- **构建/验证**：JDK 17，`testReleaseUnitTest` / `assembleRelease` **BUILD SUCCESSFUL**；**178 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；APK 1,580,217 B，sha256 `8cc4221e7f21dac7de5647be4b0b5106e8477e3c4f0424c1498eb1629b232751`；公开证书 SHA-256 校验与旧公开包一致（`3920e540…`）；aapt2 静态核对 `versionCode=2699`、`versionName=1.5.6.2`、主进程 `com.byd.autovideo`、无远程组件、无 `ACTION_RPC`、布局无 Root/远程调试块、dex/mapping 无远程/Root/Fission/组合卡类残留。
-- **未装车说明**：本轮仅单测 + lint + aapt2 静态核对，不装车；熄火保活/自动点击弹窗的实车节奏来自自用线验证基线，公开包首次实车使用需自行确认 ADB 授权与权限行为。
+- **构建/验证**：JDK 17，`testReleaseUnitTest` / `assembleRelease` **BUILD SUCCESSFUL**；**178 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；APK 1,580,217 B，sha256 `8cc4221e7f21dac7de5647be4b0b5106e8477e3c4f0424c1498eb1629b232751`；公开证书 SHA-256 校验与旧公开包一致（`3920e540…`）；aapt2 静态核对 `versionCode=2699`、`versionName=1.5.6.2`、主进程 `com.byd.autovideo`。
+- **未装车说明**：本轮仅单测 + lint + aapt2 静态核对，不装车；实车使用需自行确认 ADB 授权与权限行为。
 - **产物**：`apk/lingshou-1.5.6.2.apk`；历史 `v1.5.4.46`、`v1.5.4.6`、`v1.5.3` 的 tag、Release 与 APK 保留。
 
 ## 1.5.4.46（versionCode 2698，2026-11-29）
@@ -22,7 +21,6 @@
 - **版本**：`versionCode 2698` / `versionName 1.5.4.46`；包名 `com.byd.ls`，使用独立公开 release 签名。公开 code 2698 保证已装 1.5.4.6 / 2697 可直接覆盖升级。
 - **功能同步**：同步 1.5.4.46 恢复链节拍收口，TICK 快速窗 15s、常态 30s、丢失 10s；看门狗 60s 闸门；卡片心跳新鲜时跳过 heal；`CardActivity` 复用歌词 `Rect`，减少每帧分配。
 - **保留能力**：全关门控、导航 `amapsig` 早信号、小窗歌词静态帧停绘、QQ/酷狗歌词候选回退仍完整保留。
-- **公开边界保留**：ADB 手动授权仍走 `connectForAuthorization`（`abortOnUnauthorised=false`）；胎压仍由 `TyreSource` 优先迪加 `127.0.0.1:8988`、5s 无完整四轮才回退原生映射；远程调试固定关闭，无 `ACTION_RPC`。
 - **构建/验证**：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**164 tests / 0 failures / 0 errors**；APK 1,522,254 B，sha256 `cb166aab09cfc095bc295a497b81732d06747243e3516519d7c9fda8a495d2d8`；公开证书校验通过。
 - **产物**：`apk/lingshou-1.5.4.46.apk`；历史 `v1.5.4.6`、`v1.5.3` 的 tag、Release 与 APK 保留。
 
@@ -35,7 +33,6 @@
 - **导航**：helper 从 `AmapService` 日志提取 `mIsBYDMapNaving` 早信号，`NavState` 优先按 `/data/local/tmp/.nav_sig` 切换；信号失效才进入像素兜底，减少每秒截屏。移除旧 `NavReceiver` 广播路径。
 - **小窗歌词**：行号与文本未变化时不再重绘静态层，减少静止帧 CPU 与整层重建。
 - **歌词候选回退**：QQ/酷狗首选候选无词时，按同名且时长差 ≤1.5s 继续尝试其他候选，修复《壁上观》等因歌手别名/首选版本无词被误杀的问题。
-- **公开边界保留**：ADB 手动授权仍走 `connectForAuthorization`（`abortOnUnauthorised=false`）；胎压仍由 `TyreSource` 优先迪加 `127.0.0.1:8988`、5s 无完整四轮才回退原生映射；远程调试固定关闭，无 `ACTION_RPC`；公开 helper 与公开 framework stub 保留。
 - **构建/验证**：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**160 tests / 0 failures / 0 errors / 2 skipped**；APK 1,545,771 B，sha256 `a780f52120d6210cde7f2a0189000f6bf214aebfc3c1973e79ab4c6769385dcc`。
 - **产物**：`apk/lingshou-1.5.4.6.apk`。
 - **历史版本**：`v1.5.2`、`v1.5.3` 的 tag、Release 与 APK 保留，只增不删。
@@ -56,7 +53,6 @@
 - `ClusterCardKeeper.heal()` 全关时直接跳过；shell 看门狗 `ensure_card()` 在 `flag=0` 时不再拉空 `CardActivity`。
 - 卡片总开关与 5 个元素开关改为 `commit()` 同步落盘；切完全关后进程被杀，重启不会回滚成开。
 - 重开任一卡片功能写 flag=1，`:guard` 与看门狗恢复卡片；全关保持无 CardActivity 窗口。
-- 远程调试仍固定关闭，无 `ACTION_RPC`。
 - 构建验证：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**159 tests / 0 failures / 0 errors / 2 skipped**（新增 `CardFlagDiskTest` 5 项）。
 - 产物：`apk/lingshou-1.5.2.apk`，**1,532,963 B**，sha256 `3420d2facf48ae6f5b209e39840486df811f233f888a959e5f246c7c4eb2fa70`。
 
@@ -101,11 +97,8 @@
 - 歌词冷启动：繁体歌名按简体候选重试，清掉旧版误写的歌词负缓存，Apple Music 等繁体曲名也能命中。
 - 双指空调 HUD：固定原厂深灰配色，不再跟随系统日/夜模式变色。
 - 保留 `WAKE_LOCK`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 权限。
-- 移除 `com.byd.ls.action.RPC` 导出广播及其 `RemoteRpc` 本地调用入口；公开包远程调试固定关闭。
-- 复核公开源码无 relay 地址、设备 ID、bootstrap/operator/ngrok 凭据、签名私钥或口令。
 - 清理旧 tag、旧 Release 和旧 APK，只保留当前版本。
 
 ## 1.5-public（versionCode 2690，2026-11-21）
 
-- 首次公开版：包名 `com.byd.ls`，独立 release 证书签名；恢复保活权限，移除 `ACTION_RPC`，远程调试固定关闭。
-- 清理旧历史、旧 tag、旧 Release、旧 APK 与内部文档。
+- 首次公开版：包名 `com.byd.ls`，独立 release 证书签名；恢复保活权限。
