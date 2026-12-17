@@ -171,6 +171,41 @@ class AdbLibChannelTest {
     }
 
     @Test
+    fun `drain waits for slow command output past the old 200ms cutoff`() {
+        // 1.5.6.1：byd-log-toggle.sh status 在车机上要 ~240ms，旧实现连续 200 轮空转（≈200ms）
+        // 就放弃 → 缺哨兵 → exitCode=-1。数据晚到 350ms 必须还能收全。
+        val stream = newStreamWith(localId = 9)
+        val queue = readQueueOf(stream)
+        val feeder = Thread {
+            Thread.sleep(350L)
+            queue.add("state=off\n".toByteArray(StandardCharsets.UTF_8))
+            queue.add("__LS_EXIT__=0\n".toByteArray(StandardCharsets.UTF_8))
+            markClosed(stream)
+        }
+        feeder.start()
+        val text = AdbLibChannel.invokeDrain(stream)
+        feeder.join()
+        assertEquals("state=off\n__LS_EXIT__=0\n", text)
+        assertEquals(0, AdbLibChannel.parseExitSentinel(text).exitCode)
+    }
+
+    @Test
+    fun `drain returns immediately when pendingClose is set after last chunk`() {
+        // 库的 notifyClose(true) 在 readQueue 非空时只置 pendingClose（不置 isClosed），
+        // 等 read() 排空后才翻 isClosed。drain 直接读队列，必须自己看 pendingClose，
+        // 否则排空后永远等不到 isClosed → 一直等到超时（1.5.6.1 初版探活 4000ms 超时）。
+        val stream = newStreamWith(localId = 10)
+        val queue = readQueueOf(stream)
+        queue.add("1\n".toByteArray(StandardCharsets.UTF_8))
+        stream.javaClass.getDeclaredField("pendingClose").apply { isAccessible = true }.setBoolean(stream, true)
+        val t0 = System.nanoTime()
+        val text = AdbLibChannel.invokeDrain(stream)
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertEquals("1\n", text)
+        assertTrue("pendingClose 后应立即返回，不能等到 4s 超时（实际 ${ms}ms）", ms < 500)
+    }
+
+    @Test
     fun `channel reports display name and endpoint`() {
         val ch = AdbLibChannel("127.0.0.1", 5555)
         assertEquals("adblib", ch.id)

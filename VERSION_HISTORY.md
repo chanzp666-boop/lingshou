@@ -1,6 +1,6 @@
 # 版本历史与踩坑记录（公开版）
 
-> 本文只记录**公开仓**的版本线：`1.5-public`（2690）到当前 `1.5.4.46`（2698）。内部自用线、内部工具和私有配置不在本仓库，也不混用版本号。
+> 本文只记录**公开仓**的版本线：`1.5-public`（2690）到当前 `1.5.6.2`（2699）。内部自用线、内部工具和私有配置不在本仓库，也不混用版本号。
 >
 > 逐版完整发布记录见 `CHANGELOG.md`；本文按版本补「做了什么 / 遇到什么坑 / 怎么收口」，方便升级和回溯。
 
@@ -8,13 +8,13 @@
 
 | 项 | 值 |
 |---|---|
-| 当前公开版 | `1.5.4.46` / versionCode `2698` |
+| 当前公开版 | `1.5.6.2` / versionCode `2699` |
 | 包名 | `com.byd.ls` |
 | 签名 | 独立公开 release 证书，证书 SHA-256 `3920e540903d9be162d43c534c5cb8d0fc7c611c07d5036fd6e0176661780843` |
-| 当前 APK | `apk/lingshou-1.5.4.46.apk`，1,522,254 B |
-| SHA-256 | `cb166aab09cfc095bc295a497b81732d06747243e3516519d7c9fda8a495d2d8` |
-| 升级 | 已装 `1.5.4.6` / 2697 及更早公开版可直接覆盖升级 |
-| 远程调试 | 固定关闭；不含 relay 地址、设备 ID、bootstrap/operator token |
+| 当前 APK | `apk/lingshou-1.5.6.2.apk`，1,580,217 B |
+| SHA-256 | `8cc4221e7f21dac7de5647be4b0b5106e8477e3c4f0424c1498eb1629b232751` |
+| 升级 | 已装 `1.5.4.46` / 2698 及更早公开版可直接覆盖升级 |
+| 远程调试 | 已整体移除（无源码/组件/WebSocket 依赖）；不含 relay 地址、设备 ID、bootstrap/operator token |
 | 许可 | PolyForm Noncommercial License 1.0.0；仅限非商业使用 |
 
 ---
@@ -23,6 +23,7 @@
 
 | 版本 | code | 日期 | 做了什么 | 坑 / 收口 |
 |---|---:|---|---|---|
+| 1.5.6.2 | 2699 | 2026-12-17 | 设置页三标签（手势/仪表/设置）；打开 ADB 调试原生入口按多媒体版本分流；熄火功能保活（adblib uid2000 `service call power 9/37`，无 Tailscale）；自动点击弹窗（首击 100ms+重试 100ms、单点 330,308）；进程身份 `com.byd.autovideo`；压制小迪与 BYD 日志加固；adblib drain/AdbKeepAlive/stopNavWatch/CardHeal 修复；远程调试与 Root/Fission/优化仪表/组合卡代码+UI 全删 | 公开版 UI 补位：设置页第一行 ADB 授权｜打开 ADB 调试两列，下方维护卡与熄火保活卡整宽；公开 ADB 手动授权路径保留 `connectForAuthorization`；178 tests / 0 failures / 0 errors / 2 skipped；lint 通过；仅静态核对不装车 |
 | 1.5.4.46 | 2698 | 2026-11-29 | 恢复链节拍收口：TICK 快速窗 15s、常态 30s、丢失 10s；看门狗 60s 闸门；卡片心跳新鲜时跳过 heal；`CardActivity` 复用歌词区 `Rect` | 旧逻辑 TICK/心跳/看门狗会重复 heal，卡片心跳还新鲜时也扫；公开边界不变。164 tests / 0 failures / 0 errors |
 | 1.5.4.6 | 2697 | 2026-11-26 | 同步公开可用的 1.5.4.6 功能：`FeatureGate` 全关门控、导航 `amapsig` 早信号、小窗歌词静态帧停绘、QQ/酷狗候选回退、歌词主源 1.8s + 三源对冲 9s 总预算 | 公开版不能照搬内部远程/ADB 行为；保留 `connectForAuthorization`、迪加胎压优先、远程固定关闭、无 `ACTION_RPC`。160 tests / 0 failures / 0 errors / 2 skipped |
 | 1.5.3 | 2696 | 2026-11-23 | 空调由双指改三指：三指左右风量、上下温度；1/2/4 指不参与，2 指透传；HUD 固定原厂深灰；helper 单实例锁 | 双指地图/图片缩放被空调截断；`ShellManager.exec` 超时重试会重复拉起 `ls-finger-touch`，必须 `flock` + 对象锁 |
@@ -47,7 +48,8 @@
 
 - 公开版使用独立 release 证书和独立 versionCode（269x）；内部自用构建号不要拿来覆盖公开包。
 - 公开源码是裁剪后的快照，不含内部文档、远程 relay 工具和私有配置；不要把内部路径、设备 ID、token、keystore 带进来。
-- 公开边界是功能的一部分：ADB 手动授权、胎压迪加优先、远程调试固定关闭、无 `ACTION_RPC`。同步内部功能时，先判断是否越过公开边界。
+- 公开边界是功能的一部分：ADB 手动授权、胎压迪加优先、无 `ACTION_RPC`、不含远程调试。同步内部功能时，先判断是否越过公开边界。
+- 1.5.6.2 起远程调试已从公开源码整体删除（不仅关闭），Root/Fission 提权、优化仪表主题挂载、ADAS 组合卡片同样代码与 UI 全不留。
 
 ### 2.2 ADB 授权不弹窗
 
@@ -90,11 +92,18 @@
 - 导航优先读 helper 从 `AmapService` 提取的 `mIsBYDMapNaving` 早信号；信号失效才走像素兜底，不要恢复每秒截屏。
 - 小窗歌词只在行号/文本变化时重绘静态层；音乐关闭立即取消在途请求并作废旧 generation。
 
-### 2.8 发布与升级
+### 2.8 熄火保活与自动点击弹窗（1.5.6.2）
+
+- 熄火保活必须走 uid2000：主进程 uid10218 调 `wakeUp`/`TurnBacklightOffWithLock` 会被直接拒绝；adblib 不通时不能静默降级 LocalChannel，失败只记日志、下轮重试（20s wakeUp / 10s 压背光 / 30s Wi-Fi+定位）。
+- `service call power 9` 的 `wakeUp(long, int, String, String)` 需显式补齐 4 个参数（`i64 uptimeMillis i32 9 s16 ACC_ON s16 com.android.shell`）；`37 null` 压背光。事务码随固件版本可能变化，实车需先确认无 SecurityException。
+- 公开版不包含 Tailscale 分支（quickboot 会杀 Tailscale 进程，且公开版无此依赖）；保活只做持锁/唤醒/压背光/网络维持。
+- 自动点击弹窗只点白名单两类弹窗（开机「智能领航设置成功」提示 + 远程导航推送弹窗）的「确定」；点位单点 `(330,308)`，首击 100ms + 重试间隔 100ms、最多 5 次；关闭开关即停探测释放性能，不能长期挂在无障碍事件上。
+
+### 2.9 发布与升级
 
 - 公开包必须用独立公开 release 证书；不要用内部自用 keystore 签公开包。
-- 公开 versionCode 269x 是升级链：2690→2691→2692→2693→2694→2695→2696→2697→2698。
-- 历史 tag、Release、APK 只增不删；当前仓库保留 `1.5.4.46`、`1.5.4.6`、`1.5.3`。
+- 公开 versionCode 269x 是升级链：2690→2691→2692→2693→2694→2695→2696→2697→2698→2699。
+- 历史 tag、Release、APK 只增不删；当前仓库保留 `1.5.6.2`、`1.5.4.46`、`1.5.4.6`、`1.5.3`。
 - 发布前至少跑 `testReleaseUnitTest assembleRelease`，核对 `versionCode/versionName`、APK SHA-256 和公开证书；构建成功不等于实车通过。
 - 公开版测试数与内部线可能不同（公开边界会收窄可测范围），不要拿两边测试数直接对比。
 
@@ -103,6 +112,8 @@
 ## 三、公开仓库不包含什么
 
 - 内部交接文档、内部版本历史、远程 relay 工具、设备 ID、bootstrap/operator/ngrok 凭据。
+- 远程调试源码/组件/WebSocket 依赖（`RemoteAgent`/`RemoteConfig`/`RemoteRpc`/`RemoteAudit`）。
+- Root/Fission 提权、优化仪表主题挂载、ADAS 组合卡片（代码、资源与 UI 均不含）。
 - 签名私钥、口令、keystore。
 - 内部自用构建号与内部私有配置。
 

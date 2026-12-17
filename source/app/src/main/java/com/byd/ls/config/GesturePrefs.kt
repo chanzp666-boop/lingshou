@@ -32,12 +32,18 @@ object GesturePrefs {
     const val KEY_LOG_ENABLED = "log_enabled"
     /** BYD 诊断日志开关（默认关）：打开 = tag 级别 S 压制，关闭 = 属性置空；重启后按此偏好重放 */
     const val KEY_BYD_LOG_DISABLED = "byd_log_disabled"
+    /** 压制小迪常驻录音开关（默认关）：打开 = STOP 广播，关闭 = ACCOFF 恢复 */
+    const val KEY_XIAODI_SUPPRESSED = "xiaodi_suppressed"
     /** 仪表助理模块开关（合并阶段新增，默认关）：关掉时不拉起仪表卡片与相关组件 */
     const val KEY_CLUSTER_ENABLED = "cluster_enabled"
     /** 仪表屏"全屏导航优先"开关（默认关） */
     const val KEY_YIELD_NAV = "cluster_yield_nav"
     /** 1.4.137：开机把仪表投屏打到 16 档（全屏地图 + 顶部横条导航卡），默认开 */
     const val KEY_PROJECTION_FULL = "cluster_projection_full"
+    /** 1.5.6beta7.16：熄火功能保活（默认关；ACC OFF 时主进程内保活 + 压背光 + 网络维持） */
+    const val KEY_ACC_KEEPALIVE = "acc_keep_alive"
+    /** 自动点击弹窗开关（2026-12-17，默认关）：打开 = 只点白名单两个弹窗的「确定」；关闭 = 零探测 */
+    const val KEY_POPUP_AUTO_CONFIRM = "popup_auto_confirm"
 
     // ==== 1.4.59：仪表卡片元素开关 + 像素级微调（用户口述需求）====
     const val KEY_SHOW_OIL = "card_show_oil"        // 本次油耗
@@ -183,6 +189,23 @@ object GesturePrefs {
         get() = sp.getBoolean(KEY_GRANT_DONE, false)
         set(v) { sp.edit().putBoolean(KEY_GRANT_DONE, v).apply() }
 
+    /**
+     * 1.5.6beta7.16：熄火功能保活，默认关。
+     * 打开后 ACC OFF 时主进程内持锁不睡、压回背光、维持 Wi-Fi/定位；
+     * 同步落盘（commit），避免进程被杀重启后开关与实际保活状态对不上。
+     */
+    var accKeepalive: Boolean
+        get() = sp.getBoolean(KEY_ACC_KEEPALIVE, false)
+        set(v) { sp.edit().putBoolean(KEY_ACC_KEEPALIVE, v).commit() }
+
+    /**
+     * 2026-12-17：自动点击白名单弹窗（开机「智能领航」提示 + 远程导航推送弹窗），默认关。
+     * 关闭 = 不轮询窗口、不响应事件（只留一个 boolean 判断），零额外开销。
+     */
+    var popupAutoConfirm: Boolean
+        get() = sp.getBoolean(KEY_POPUP_AUTO_CONFIRM, false)
+        set(v) { sp.edit().putBoolean(KEY_POPUP_AUTO_CONFIRM, v).commit() }
+
     /** 日志开关：默认关（现场要求减少 CPU 损耗） */
     var logEnabled: Boolean
         get() = sp.getBoolean(KEY_LOG_ENABLED, false)
@@ -200,6 +223,14 @@ object GesturePrefs {
     var bydLogDisabled: Boolean
         get() = sp.getBoolean(KEY_BYD_LOG_DISABLED, false)
         set(v) { sp.edit().putBoolean(KEY_BYD_LOG_DISABLED, v).apply() }
+
+    /**
+     * 压制小迪常驻录音：true = 用户希望压制，开机/亮屏/TICK 时幂等重放 STOP。
+     * 默认 false；关闭时先落 false 让巡检停止补 STOP，恢复失败再回滚 true。
+     */
+    var xiaodiSuppressed: Boolean
+        get() = sp.getBoolean(KEY_XIAODI_SUPPRESSED, false)
+        set(v) { sp.edit().putBoolean(KEY_XIAODI_SUPPRESSED, v).apply() }
 
     /** 仪表助理模块开关：默认关。默认值即"合并未启用"，不影响任何既有行为 */
     var clusterEnabled: Boolean

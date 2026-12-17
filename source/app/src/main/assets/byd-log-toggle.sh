@@ -19,11 +19,28 @@ on() {
 }
 
 status() {
-  if [ "$(getprop log.tag.BYDAutoYunDevice)" = "S" ]; then echo state=off; else echo state=on; fi
+  all_off=1
+  all_on=1
+  all_persist=1
+  for t in $TAGS; do
+    r=$(getprop log.tag.$t)
+    p=$(getprop persist.log.tag.$t)
+    [ "$r" = "S" ] && [ "$p" = "S" ] || all_off=0
+    [ -z "$r" ] && [ -z "$p" ] || all_on=0
+    [ "$p" = "S" ] || all_persist=0
+  done
+  if [ "$all_off" = "1" ]; then
+    echo state=off
+  elif [ "$all_on" = "1" ]; then
+    echo state=on
+  elif [ "$all_persist" = "1" ]; then
+    echo state=pending
+  else
+    echo state=mixed
+  fi
 }
 
 case "$1" in
   off|on|status) $1 ;;
-  toggle) if [ "$(status | cut -d= -f2)" = "off" ]; then on; else off; fi ;;
-  *) echo "usage: $0 status|off|on|toggle" ;;
+  *) echo "usage: $0 status|off|on" ;;
 esac

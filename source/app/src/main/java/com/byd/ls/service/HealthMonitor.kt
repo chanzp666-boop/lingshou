@@ -2,7 +2,6 @@ package com.byd.ls.service
 
 import android.content.Context
 import com.byd.ls.cluster.data.Card
-import com.byd.ls.remote.RemoteAudit
 import com.byd.ls.shell.ShellManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -116,7 +115,7 @@ object HealthMonitor {
                     val r = runCatching { com.byd.ls.shell.WatchdogInstaller.ensure(ctx, "health") }
                         .getOrDefault("异常")
                     runCatching { file(ctx).appendText(fmt.format(Date()) + ",SELFHEAL watchdog " + r + "\n") }
-                    RemoteAudit.log(ctx, "selfheal watchdog: " + r)
+                    com.byd.ls.util.LsLog.i("HealthMonitor", "selfheal watchdog: " + r)
                 }
             }
         }
@@ -131,7 +130,7 @@ object HealthMonitor {
                 }?.stdout?.lineSequence()?.count { it.contains("Window #") && it.contains("com.byd.ls") } ?: -1
             }.getOrDefault(-1)
             runCatching { file(ctx).appendText(fmt.format(Date()) + ",SELFHEAL overlay " + r + " windows=" + after + "\n") }
-            RemoteAudit.log(ctx, "selfheal overlay: " + r + " -> windows=" + after)
+            com.byd.ls.util.LsLog.i("HealthMonitor", "selfheal overlay: " + r + " -> windows=" + after)
         }
         runCatching {
             val f = file(ctx)

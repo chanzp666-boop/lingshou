@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 object AdbManager {
 
     private const val TAG = "AdbManager"
+    private const val KEY_ADB_TRUSTED = "adb_trusted"
 
     const val PKG = "com.byd.ls"
 
@@ -61,11 +62,16 @@ object AdbManager {
     /**
      * 尝试已知 ADB 端点（1.2.22 起只剩本地 127.0.0.1:5555）。
      *
-     * 只做静默握手（abortOnUnauthorised=true）：key 已被信任就自动连上，未信任只会
-     * 失败，不会让 adbd 弹 RSA。需要授权时由用户点「一键启动/修复」走 [AdbBootstrap]。
+     * 只在 key 已被信任时才会调用（未授权过就完全跳过，避免 adbd 弹 RSA）。
      * 成功后后续 [PrivilegeBootstrap.repair] 就能重新 `pm grant` / 补无障碍。
      */
     suspend fun autoConnectKnown(ctx: Context): Boolean = withContext(Dispatchers.IO) {
+        val prefs = ctx.getSharedPreferences("ls_net", Context.MODE_PRIVATE)
+        // 从未成功授权过 ADB 的机器：开机不要探测 ADB，彻底避免 adbd 弹 RSA
+        if (!prefs.getBoolean(KEY_ADB_TRUSTED, false)) {
+            LsLog.i(TAG, "未授权过 ADB，跳过 ADB 探测（避免 RSA 弹窗）")
+            return@withContext false
+        }
         if (!AdbEndpoint.probe()) return@withContext false
         // 用 adblib 直接静默握手：key 已在 adb_keys 里时不会弹窗
         val ok = ShellManager.reprobe(ctx).isPrivileged()
@@ -82,7 +88,7 @@ object AdbManager {
             LsLog.w(TAG, "一键授权中止：当前通道无特权（${ch.displayName}）")
             return Report(ch.displayName, false, listOf(
                 Step("获取特权 shell 通道", false,
-                    "127.0.0.1:5555 握手失败。请点「一键启动 / 修复」，在车机屏幕上点「允许」；" +
+                    "127.0.0.1:5555 握手失败。请点「一键获取ADB」，在车机屏幕上点「允许」；" +
                         "端口未监听时先打开车机 ADB 设置里的开关。")
             ))
         }
@@ -282,12 +288,32 @@ object AdbManager {
     }
 
     /**
-     * 只认主进程：native 守护 comm=ls.guard、:guard comm=com.byd.ls:guard，
-     * `pidof com.byd.ls` 会把 native 守护也算进来，不能直接当主进程存活。
+     * 只认主进程：native 守护 comm=ls.guard、:guard comm=com.byd.ls:guard。
+     * 主进程名 com.byd.autovideo 是 16 字符，Linux comm 会截断到 15 字符，
+     * 不能再用 comm 判断；这里按 cmdline 完整匹配 + App UID 精确判活。
      */
     private suspend fun mainPids(ctx: Context): List<String> {
-        val cmd = "for p in \$(pidof $PKG); do [ \"\$(cat /proc/\$p/comm 2>/dev/null)\" = \"$PKG\" ] && echo \$p; done; true"
-        return ShellManager.exec(ctx, cmd, 3_000).stdout
+        val main = com.byd.ls.ProcessIdentity.MAIN_PROC
+        val uid = android.os.Process.myUid()
+        // 主进程名 16 字符，pidof 全名可能匹配不到（comm 截断到 15）；全名和 15 字符前缀都试。
+        val cmd = "for p in \$(pidof $main 2>/dev/null) \$(pidof ${main.dropLast(1)} 2>/dev/null); do " +
+            "c=\$(tr '\\0' '\\n' < /proc/\$p/cmdline 2>/dev/null | head -n 1); " +
+            "[ \"\$c\" = \"$main\" ] || continue; " +
+            "[ \"\$(cat /proc/\$p/comm 2>/dev/null)\" = \"ls.guard\" ] && continue; " +
+            "[ \"\$(stat -c %u /proc/\$p 2>/dev/null)\" = \"$uid\" ] && echo \$p; " +
+            "done; true"
+        val found = ShellManager.exec(ctx, cmd, 3_000).stdout
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+        if (found.isNotEmpty()) return found
+        // pidof 不可用/两个名字都匹配不到时，才扫 /proc；不要在每次状态刷新都全扫。
+        val fallback = "for d in /proc/[0-9]*; do p=\${d##*/}; " +
+            "c=\$(tr '\\0' '\\n' < \$d/cmdline 2>/dev/null | head -n 1); " +
+            "[ \"\$c\" = \"$main\" ] || continue; " +
+            "[ \"\$(cat \$d/comm 2>/dev/null)\" = \"ls.guard\" ] && continue; " +
+            "[ \"\$(stat -c %u \$d 2>/dev/null)\" = \"$uid\" ] && echo \$p; " +
+            "done; true"
+        return ShellManager.exec(ctx, fallback, 3_000).stdout
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() }
     }

@@ -8,4 +8,16 @@
     <string name="notif_channel_name">手势服务常驻</string>
     <string name="notif_title">灵手 · 全屏手势运行中</string>
     <string name="notif_text">左右边缘滑动返回 · 底部上滑回桌面</string>
+
+    <string name="xiaodi_suppress_title">压制小迪</string>
+    <string name="byd_log_title">禁用 BYD 诊断日志</string>
+    <string name="xiaodi_suppress_hint_default">默认关闭。打开后开机/亮屏压制小迪常驻录音；方向盘语音键仍可临时唤醒。依赖内置 ADB 通道</string>
+    <string name="xiaodi_suppress_hint_checking">已开启，正在检查车机状态…</string>
+    <string name="xiaodi_suppress_hint_suppressed">已压制小迪常驻录音；方向盘语音键仍可临时唤醒</string>
+    <string name="xiaodi_suppress_hint_active">已开启，但小迪仍在录音；请确认 ADB 通道后重开</string>
+    <string name="xiaodi_suppress_hint_waiting">已开启，等待 ADB 通道；通道恢复后自动重放</string>
+    <string name="byd_log_hint_default">默认关闭。打开后压制 BYD SDK 的 CAN 事件日志 tag（运行时 + persist），logd 写入大幅下降；需要用 4S 诊断导日志时关回即可恢复。</string>
+    <string name="byd_log_hint_disabled">已禁用 BYD 诊断日志（运行时 + persist）；需要用 4S 诊断导日志时关回即可恢复</string>
+    <string name="byd_log_hint_pending">已设置，等待 ADB 通道；通道恢复后自动重放禁用</string>
+    <string name="byd_log_hint_mixed">检测到部分日志 tag 状态不一致，正在修复；通道恢复后自动补齐</string>
 </resources>

@@ -304,12 +304,14 @@ class GlobalGestureService : Service(), SharedPreferences.OnSharedPreferenceChan
         // 1.4.61：通知从"存在证明"变成运维入口 —— 两个按钮，点了只影响我们自己
         val healPi = PendingIntent.getBroadcast(
             this, 1,
-            Intent(com.byd.ls.receiver.RestartReceiver.ACTION_HEAL_GESTURE).setPackage(packageName),
+            Intent(this, com.byd.ls.receiver.LocalActionReceiver::class.java)
+                .setAction(com.byd.ls.receiver.LocalActionReceiver.ACTION_HEAL_GESTURE),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val cardPi = PendingIntent.getBroadcast(
             this, 2,
-            Intent(com.byd.ls.receiver.RestartReceiver.ACTION_HEAL_CARD).setPackage(packageName),
+            Intent(this, com.byd.ls.receiver.LocalActionReceiver::class.java)
+                .setAction(com.byd.ls.receiver.LocalActionReceiver.ACTION_HEAL_CARD),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, getString(R.string.notif_channel_id))

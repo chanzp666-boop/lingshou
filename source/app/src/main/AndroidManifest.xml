@@ -15,7 +15,6 @@
 
     <!-- 前台服务 + 心跳保活 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <!-- 保活/闹钟唤醒；保持与历史公开版一致，避免 OEM 后台策略差异 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
@@ -44,6 +43,7 @@
 
     <application
         android:name=".LsApp"
+        android:process="com.byd.autovideo"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -113,12 +113,6 @@
         </service>
 
         <!-- ===== 守护服务（独立进程，与主进程互拉） ===== -->
-        <!-- 远程调试 Agent：只出向连我们的 relay，不开入站端口 -->
-        <service
-            android:name=".remote.RemoteAgent"
-            android:exported="false"
-            android:stopWithTask="false" />
-
         <service
             android:name=".service.GuardService"
             android:exported="false"
@@ -156,11 +150,14 @@
             android:enabled="true">
             <intent-filter>
                 <action android:name="com.byd.ls.action.RESTART" />
-                <action android:name="com.byd.ls.action.HEAL_GESTURE" />
-                <action android:name="com.byd.ls.action.HEAL_CARD" />
-                <action android:name="com.byd.ls.action.A11Y_SOFT_RESET" />
             </intent-filter>
         </receiver>
+
+        <!-- 本地通知自愈 / 内部诊断 RPC：不导出，只接受本应用的显式组件调用 -->
+        <receiver
+            android:name=".receiver.LocalActionReceiver"
+            android:exported="false"
+            android:enabled="true" />
 
         <!-- ===== JobScheduler 持久化兜底：重启后由 system_server 唤醒 ===== -->
         <service

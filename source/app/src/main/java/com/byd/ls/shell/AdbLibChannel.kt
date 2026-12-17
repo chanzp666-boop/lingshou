@@ -89,6 +89,9 @@ class AdbLibChannel(
      */
     override fun isReady(): Boolean = healthy && AdbKeepAlive.mayConnect()
 
+    /** 当前是否真的持有一条连接（空闲回收 reapIfIdle 之后 conn==null 是正常态） */
+    fun hasConnection(): Boolean = conn != null
+
     override fun isPrivileged(): Boolean = true
 
     override suspend fun connect(): Boolean = connect(false)
@@ -225,7 +228,7 @@ class AdbLibChannel(
             var ok = true
             try {
                 withTimeoutOrNull(timeoutMs) {
-                    runCatching { execOnce(target, cmd) }.getOrElse { e ->
+                    runCatching { execOnce(target, cmd, timeoutMs) }.getOrElse { e ->
                         ok = false
                         LsLog.w(TAG, "exec 失败[" + cmd.take(60) + "]: " + (e.message ?: e.javaClass.simpleName))
                         ShellOutput(e.message ?: "adblib error", -1)
@@ -287,7 +290,7 @@ class AdbLibChannel(
      * 现场表现是 `echo '<2KB base64>' | base64 -d >> file` 写出 8436 或 756 字节这种
      * 完全对不上的长度。走 stdin 就只受 WRTE 分片限制（库自己按 maxdata 切），字节原样。
      */
-    private fun execOnce(c: AdbConnection, cmd: String): ShellOutput {
+    private fun execOnce(c: AdbConnection, cmd: String, timeoutMs: Long): ShellOutput {
         // 命令走 service 串（open("shell:<cmd>")），**不走 stdin**。
         //
         // 踩过的坑：adblib 的 open("shell:") 在真车上会拿到带 pty 的会话，
@@ -298,7 +301,7 @@ class AdbLibChannel(
         // 调用方负责把单条命令控制在 [SAFE_CMD_MAX] 以内（分块写已按 2KB 切）。
         val stream = c.open("shell:" + cmd + "; echo __LS_EXIT__=$?")
         return try {
-            parseExitSentinel(drain(stream))
+            parseExitSentinel(drain(stream, timeoutMs))
         } finally {
             runCatching { stream.close() }
         }
@@ -315,14 +318,24 @@ class AdbLibChannel(
      * 这里改为反射直接读同一个 readQueue：每轮先把队列排空，再判断是否已关闭，
      * 关闭后仍把剩余数据交出去——数据永远不丢。
      */
-    private fun drain(stream: AdbStream): String {
+    private fun drain(stream: AdbStream, timeoutMs: Long = DRAIN_DEFAULT_TIMEOUT_MS): String {
         val queueF = stream.javaClass.getDeclaredField("readQueue").apply { isAccessible = true }
         val closedF = stream.javaClass.getDeclaredField("isClosed").apply { isAccessible = true }
+        val pendingF = stream.javaClass.getDeclaredField("pendingClose").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST")
         val queue = queueF.get(stream) as java.util.Queue<ByteArray>
         val sb = StringBuilder()
+        // 1.5.6.1：原来「连续 200 轮没数据（≈200ms）就认为输出结束」会把慢命令截断——
+        // byd-log-toggle.sh status/off 在车机上要 ~240ms，拿不到 __LS_EXIT__ 哨兵 →
+        // exitCode=-1 且无任何日志 → 上层当成通道故障触发重探 + 5s 冷却（1.5.6 车机上
+        // 表现为每分钟一次「执行失败」+ BydLogSwitch 被冷却吞掉）。
+        // 改为按命令自己的超时兜底：正常命令 stream 关闭立刻返回，慢命令能等满 timeoutMs。
+        //
+        // 注意库的 notifyClose(true)：readQueue 非空时只置 pendingClose、不置 isClosed，
+        // 等 read() 排空后才翻 isClosed（我们绕过 read() 直接读队列，就必须自己看
+        // pendingClose，否则排空后永远等不到 isClosed，白等到超时 → 探活 4000ms 超时）。
+        val deadlineNs = System.nanoTime() + timeoutMs * 1_000_000L
         try {
-            var idleRounds = 0
             while (true) {
                 var got = false
                 while (true) {
@@ -330,7 +343,7 @@ class AdbLibChannel(
                     got = true
                     sb.append(String(chunk))
                 }
-                if (closedF.getBoolean(stream)) {
+                if (closedF.getBoolean(stream) || (pendingF.getBoolean(stream) && queue.isEmpty())) {
                     // 关闭后再排空一次，收掉与 CLSE 同批到达的尾巴
                     while (true) {
                         val chunk = queue.poll() ?: break
@@ -338,7 +351,7 @@ class AdbLibChannel(
                     }
                     break
                 }
-                if (!got && ++idleRounds > IDLE_SPIN_LIMIT) break
+                if (System.nanoTime() >= deadlineNs) break
                 Thread.sleep(if (got) 1L else DRAIN_POLL_MS)
             }
         } finally {
@@ -354,7 +367,7 @@ class AdbLibChannel(
         val out = runCatching {
             withBlocking {
                 val s = c.open("shell:echo '1'")
-                drain(s)
+                drain(s, PROBE_TIMEOUT_MS)
             }
         }.getOrElse { e ->
             LsLog.w(TAG, "adblib 探活异常: " + (e.message ?: e.javaClass.simpleName))
@@ -422,8 +435,8 @@ class AdbLibChannel(
         /** 单条命令（service 串）安全上限：adbd maxdata 4096，留出 "shell:" 与哨兵尾巴余量 */
         const val SAFE_CMD_MAX = 3_400
 
-        /** 排空 readQueue 时，连续这么多轮都没有新数据就认为输出已经结束 */
-        private const val IDLE_SPIN_LIMIT = 200
+        /** drain 的默认等待上限（仅单测入口等未带命令超时的调用用；正式路径都传命令自己的 timeoutMs） */
+        private const val DRAIN_DEFAULT_TIMEOUT_MS = 4_000L
 
 
         /** 单测入口：验证排空逻辑不丢「与 CLSE 同批到达」的输出 */

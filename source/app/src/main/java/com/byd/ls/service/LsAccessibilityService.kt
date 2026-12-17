@@ -64,6 +64,7 @@ class LsAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         binderConnected = true
         setInstance(this)
+        PopupAutoConfirm.onServiceConnected()
         LsLog.i(TAG, "onServiceConnected：无障碍服务已被系统真正 bind（Binding 成功）")
         // 【1.4.12】真正绑上就清掉「已知不支持」标记：
         // 该标记的语义是「当前无法绑定」，绑定成功即失效；否则下次半绑时自愈会被误跳过。
@@ -129,6 +130,8 @@ class LsAccessibilityService : AccessibilityService() {
         if (event == null) return
         // 脱绑状态下直接丢弃事件，不触碰任何无障碍 API（binder 已死，调用即崩）
         if (!binderConnected) return
+        // 自动点击白名单弹窗（开关关闭时这里只做一次 boolean 判断就返回）
+        PopupAutoConfirm.onAccessibilityEvent(this, event)
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 val pkg = event.packageName?.toString() ?: return
@@ -182,6 +185,7 @@ class LsAccessibilityService : AccessibilityService() {
         android.util.Log.w("A11ySvc", "A11Y_UNBIND " + intent)
         binderConnected = false
         ensureHandler.removeCallbacks(ensureRunnable)
+        PopupAutoConfirm.onServiceDisconnected()
         A11yKeepAliveOverlay.detach()
         A11yOverlayBridge.onDisconnected(this)
         LsLog.w(TAG, "无障碍服务被解绑（可能被系统关闭），已回退应用悬浮窗/等待系统重绑")
@@ -192,6 +196,7 @@ class LsAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         binderConnected = false
         ensureHandler.removeCallbacks(ensureRunnable)
+        PopupAutoConfirm.onServiceDisconnected()
         A11yKeepAliveOverlay.detach()
         A11yOverlayBridge.onDisconnected(this)
         if (instance === this) setInstance(null)

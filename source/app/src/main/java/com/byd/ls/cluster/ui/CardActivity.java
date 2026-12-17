@@ -230,9 +230,11 @@ public class CardActivity extends Activity {
                         return;
                     }
                     CardActivity a = current;
-                    if (a != null) {
+                    // 熄屏销毁时 current 已置空，不能因此跳过熄屏判定；退回 app 上下文取 PowerManager
+                    android.content.Context pc = a != null ? a : ClusterExec.ctx();
+                    if (pc != null) {
                         android.os.PowerManager pm = (android.os.PowerManager)
-                                a.getSystemService(android.content.Context.POWER_SERVICE);
+                                pc.getSystemService(android.content.Context.POWER_SERVICE);
                         if (pm != null && !pm.isInteractive()) {
                             LsLog.INSTANCE.i("CardHeal", "熄屏，跳过自愈");
                             return;

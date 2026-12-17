@@ -253,7 +253,9 @@ object HelperBridge {
     /** 界面不再采样时收工（helper 自己也会在 app 进程消失时退出）。 */
     @JvmStatic
     fun stopNavWatch(ctx: Context) = runBlocking {
-        runCatching { ShellManager.exec(ctx, "pkill -f \"nice-name=$NAV_PROC\"", 6_000L) }
+        // --nice-name 会把 helper 的 cmdline 替换成单 token `ls-nav`：用 nice-name= 匹配不到它，
+        // 反而匹配到执行本条命令的 sh 自身（shell 被杀 → 缺哨兵 exit=-1 → 通道重建）。与 lswatch.sh 一致按整行锚定。
+        runCatching { ShellManager.exec(ctx, "pkill -f '^$NAV_PROC\$'", 6_000L) }
         Unit
     }
 

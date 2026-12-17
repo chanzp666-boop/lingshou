@@ -100,7 +100,7 @@ static void append_log(const char *logFile, const char *line) {
 /**
  * 灵手**主进程**是否活着。
  *
- * 做法：扫 /proc/<pid>/cmdline，只认完全等于 "com.byd.ls" 的那一个。
+ * 做法：扫 /proc/<pid>/cmdline，只认完全等于主进程名（com.byd.autovideo）且 UID 为本 App UID 的那一个。
  * 1.5.4.44：以前匹配 "com.byd.ls" 或 "com.byd.ls:xxx"，主进程被杀、:guard 还在时
  * 也会判成“活着”，于是没人拉起，仪表卡片一直空着。:guard 单独由 GuardService 自证，
  * 不参与这里的判活。
@@ -108,13 +108,13 @@ static void append_log(const char *logFile, const char *line) {
  * 以 App UID 运行时，别的进程的 cmdline 读不到（EACCES）→ 直接跳过，
  * 这类失败开销极小，不影响 2 秒一轮的扫描节奏。
  *
- * ⚠️ 关键点：守护进程本身是 App 进程 fork 出来的，cmdline 仍是 "com.byd.ls"。
+ * ⚠️ 关键点：守护进程本身是 App 进程 fork 出来的，cmdline 仍是旧包名/进程名。
  * 若不排除自己，扫描永远能命中自己，app_alive 恒为 true，保活拉起逻辑形同虚设。
  * 因此必须传入守护自身的 pid 并跳过。
  */
-static bool app_alive(const char *pkg, pid_t selfPid) {
-    if (pkg == nullptr || pkg[0] == '\0') return true;
-    const size_t plen = strlen(pkg);
+static bool app_alive(const char *mainProc, pid_t selfPid) {
+    if (mainProc == nullptr || mainProc[0] == '\0') return true;
+    const size_t plen = strlen(mainProc);
     char selfBuf[16];
     snprintf(selfBuf, sizeof(selfBuf), "%d", (int) selfPid);
 
@@ -139,8 +139,13 @@ static bool app_alive(const char *pkg, pid_t selfPid) {
         if (n <= 0) continue;
         buf[n] = '\0';
 
-        // 只认主进程：cmdline 必须正好是包名，":guard" 等子进程不算。
-        if ((size_t) n >= plen && memcmp(buf, pkg, plen) == 0 && buf[plen] == '\0') {
+        // 只认主进程：cmdline 必须正好是主进程名，":guard" 等子进程不算。
+        if ((size_t) n >= plen && memcmp(buf, mainProc, plen) == 0 && buf[plen] == '\0') {
+            // 先匹配 cmdline 再 stat：避免每 2 秒对几百个无关进程 stat 一次。
+            char procPath[64];
+            snprintf(procPath, sizeof(procPath), "/proc/%s", e->d_name);
+            struct stat st;
+            if (stat(procPath, &st) != 0 || st.st_uid != getuid()) continue;
             found = true;
             break;
         }
@@ -282,6 +287,7 @@ static void sigchld_handler(int) {
 //  守护主循环（运行在脱离会话的孙子进程里）
 // ----------------------------------------------------------------------------
 static void daemon_loop(const char *pkg,
+                        const char *mainProc,
                         const char *compsCsv,
                         const char *stopFile,
                         const char *pidFile,
@@ -329,7 +335,7 @@ static void daemon_loop(const char *pkg,
             write_text_file(pidFile, pidbuf);
         }
 
-        if (!app_alive(pkg, getpid())) {
+        if (!app_alive(mainProc, getpid())) {
             failStreak++;
             append_log(logFile, "检测到灵手进程不在，执行拉起");
             restart_components(compsCsv, logFile);
@@ -344,7 +350,7 @@ static void daemon_loop(const char *pkg,
                 append_log(logFile, bcmd);
                 run_shell(bcmd, 20);
             }
-            if (app_alive(pkg, getpid())) {
+            if (app_alive(mainProc, getpid())) {
                 failStreak = 0;
                 backoffSec = maxInterval;
                 append_log(logFile, "拉起成功");
@@ -383,12 +389,14 @@ JNIEXPORT jint JNICALL
 Java_com_byd_ls_guard_DaemonGuard_nativeStartDaemon(JNIEnv *env,
                                                     jobject /* thiz */,
                                                     jstring jPkg,
+                                                    jstring jMainProc,
                                                     jstring jCompsCsv,
                                                     jstring jStopFile,
                                                     jstring jPidFile,
                                                     jstring jLogFile,
                                                     jint jIntervalSec) {
     const char *pkg = env->GetStringUTFChars(jPkg, nullptr);
+    const char *mainProc = env->GetStringUTFChars(jMainProc, nullptr);
     const char *comps = env->GetStringUTFChars(jCompsCsv, nullptr);
     const char *stopFile = env->GetStringUTFChars(jStopFile, nullptr);
     const char *pidFile = env->GetStringUTFChars(jPidFile, nullptr);
@@ -399,6 +407,7 @@ Java_com_byd_ls_guard_DaemonGuard_nativeStartDaemon(JNIEnv *env,
     if (guard_socket_alive()) {
         LOGI("守护进程已在监听，跳过重复启动");
         env->ReleaseStringUTFChars(jPkg, pkg);
+        env->ReleaseStringUTFChars(jMainProc, mainProc);
         env->ReleaseStringUTFChars(jCompsCsv, comps);
         env->ReleaseStringUTFChars(jStopFile, stopFile);
         env->ReleaseStringUTFChars(jPidFile, pidFile);
@@ -418,6 +427,7 @@ Java_com_byd_ls_guard_DaemonGuard_nativeStartDaemon(JNIEnv *env,
                     fclose(f);
                     LOGI("守护进程已在运行 pid=%d，跳过重复启动", oldPid);
                     env->ReleaseStringUTFChars(jPkg, pkg);
+                    env->ReleaseStringUTFChars(jMainProc, mainProc);
                     env->ReleaseStringUTFChars(jCompsCsv, comps);
                     env->ReleaseStringUTFChars(jStopFile, stopFile);
                     env->ReleaseStringUTFChars(jPidFile, pidFile);
@@ -437,6 +447,7 @@ Java_com_byd_ls_guard_DaemonGuard_nativeStartDaemon(JNIEnv *env,
     if (pid < 0) {
         LOGE("第一次 fork 失败: %s", strerror(errno));
         env->ReleaseStringUTFChars(jPkg, pkg);
+        env->ReleaseStringUTFChars(jMainProc, mainProc);
         env->ReleaseStringUTFChars(jCompsCsv, comps);
         env->ReleaseStringUTFChars(jStopFile, stopFile);
         env->ReleaseStringUTFChars(jPidFile, pidFile);
@@ -451,6 +462,7 @@ Java_com_byd_ls_guard_DaemonGuard_nativeStartDaemon(JNIEnv *env,
         waitpid(pid, &status, 0);
         LOGI("已 fork 中间进程 pid=%d", (int) pid);
         env->ReleaseStringUTFChars(jPkg, pkg);
+        env->ReleaseStringUTFChars(jMainProc, mainProc);
         env->ReleaseStringUTFChars(jCompsCsv, comps);
         env->ReleaseStringUTFChars(jStopFile, stopFile);
         env->ReleaseStringUTFChars(jPidFile, pidFile);
@@ -485,7 +497,7 @@ Java_com_byd_ls_guard_DaemonGuard_nativeStartDaemon(JNIEnv *env,
         if (devnull > STDERR_FILENO) close(devnull);
     }
 
-    daemon_loop(pkg, comps, stopFile, pidFile, logFile, interval);
+    daemon_loop(pkg, mainProc, comps, stopFile, pidFile, logFile, interval);
     _exit(0);
     return -1;  // 不可达，仅为满足编译器
 }

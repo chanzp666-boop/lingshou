@@ -49,7 +49,7 @@ class BootJobService : JobService() {
         fun schedule(ctx: Context) {
             // 只在主进程排程，避免 :guard 重复
             val proc = runCatching { Application.getProcessName() }.getOrDefault("")
-            if (proc != ctx.packageName) return
+            if (!com.byd.ls.ProcessIdentity.isMain(proc)) return
 
             val js = ctx.getSystemService(JobScheduler::class.java) ?: return
             runCatching {

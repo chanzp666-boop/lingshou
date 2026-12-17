@@ -209,20 +209,9 @@ object A11yHealer {
     fun isUnsupported(ctx: Context): Boolean =
         runCatching { unsupportedFile(ctx).exists() }.getOrDefault(false)
 
-    fun markUnsupported(ctx: Context, why: String) {
-        runCatching {
-            unsupportedFile(ctx).writeText(why + " @" + System.currentTimeMillis())
-            LsLog.w(TAG, "标记「无障碍不可用」：$why（此后不再自动强启/重绑）")
-        }
-    }
-
     fun clearUnsupported(ctx: Context) {
         runCatching { unsupportedFile(ctx).delete() }
     }
-
-    /** 用户主动触发的修复（repairNow / switch-on）不受「已知不支持」闸门限制 */
-    private fun isUserInitiated(reason: String): Boolean =
-        reason.startsWith("repairNow") || reason.startsWith("switch-on")
 
     /**
      * 不弹 UI 的拉起口令。
@@ -637,12 +626,6 @@ object A11yHealer {
      * :guard 60s、observer 三条触发链在同一个进程里并发 read-modify-write。
      */
     private suspend fun healLocked(ctx: Context, reason: String): String {
-        // 【1.4.6 闸门】该车机已判定「不绑第三方无障碍」：常规自愈一律跳过。
-        // 只有这样才不会每 5 分钟 force-stop 一次自伤（见 markUnsupported 注释）。
-        // 1.4.88：unsupported 标记**不再阻断**自愈（实验证明它会自我锁死）；仅用于状态文案
-        if (false && isUnsupported(ctx) && !isUserInitiated(reason)) {
-            return "跳过（该车机不绑定第三方无障碍，见 docs/08）"
-        }
         // 快速短路：名单里有自己 + enabled=1 + binder 已连接 → 什么都不做，也不打日志。
         // 60s 巡检在正常状态下走的就是这条：省掉 parse/readFlag/拼串/一行日志，全天 1440 次。
         // 注意必须复制 lastRawSeen，否则 observer 的回声判断会失效（会以为名单变了）。
@@ -1134,7 +1117,7 @@ object A11yHealer {
     } catch (_: Throwable) { false }
 
     private fun isMainProcess(): Boolean = try {
-        Application.getProcessName() == A11yList.PKG
+        com.byd.ls.ProcessIdentity.isMain(Application.getProcessName())
     } catch (_: Throwable) { true }
 
     /**

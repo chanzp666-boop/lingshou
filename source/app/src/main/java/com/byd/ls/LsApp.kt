@@ -38,6 +38,30 @@ class LsApp : Application() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != Intent.ACTION_SCREEN_ON) return
             runCatching { com.byd.ls.receiver.BootReceiver.beginQuietStart(this@LsApp, "screen-on") }
+            runCatching {
+                com.byd.ls.shell.XiaodiSwitch.onWake(
+                    this@LsApp,
+                    "screen-on",
+                    com.byd.ls.receiver.BootReceiver.bootQuietMs()
+                )
+            }
+            runCatching {
+                com.byd.ls.shell.BydLogSwitch.onWake(
+                    this@LsApp,
+                    "screen-on",
+                    com.byd.ls.receiver.BootReceiver.bootQuietMs(),
+                    force = true
+                )
+            }
+        }
+    }
+
+    /** 方向盘语音键：压制期间给按键会话 3 分钟宽限，避免巡检把语音打断。 */
+    private val voiceKeyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == "android.intent.action.MEDIA_VOICE") {
+                runCatching { com.byd.ls.shell.XiaodiSwitch.noteVoiceKey() }
+            }
         }
     }
 
@@ -84,11 +108,33 @@ class LsApp : Application() {
             if (GesturePrefs.enabled) {
                 com.byd.ls.receiver.BootReceiver.beginQuietStart(this, "app-onCreate")
             }
+            // 进程被 Job/闹钟/用户点开时也重放一次；内部有节流，不会和 BootReceiver 打架。
+            runCatching {
+                com.byd.ls.shell.XiaodiSwitch.onWake(
+                    this,
+                    "app-onCreate",
+                    com.byd.ls.receiver.BootReceiver.bootQuietMs()
+                )
+            }
+            runCatching {
+                com.byd.ls.shell.BydLogSwitch.onWake(
+                    this,
+                    "app-onCreate",
+                    com.byd.ls.receiver.BootReceiver.bootQuietMs(),
+                    force = true
+                )
+            }
         }
         createNotificationChannel()
         // 1.4.164：动态接收亮屏；manifest 的 SCREEN_ON 在 Android 10 不会投递到静态接收器。
         if (isMainProcess()) {
             runCatching { registerReceiver(screenOnReceiver, IntentFilter(Intent.ACTION_SCREEN_ON)) }
+            runCatching {
+                registerReceiver(
+                    voiceKeyReceiver,
+                    IntentFilter("android.intent.action.MEDIA_VOICE")
+                )
+            }
         }
         // 无障碍名单被 ROM 回写时立刻补回（主进程）
         A11yHealer.registerObserver(this)
@@ -107,10 +153,12 @@ class LsApp : Application() {
         }
         // 预热 shell 通道探测（异步，不阻塞启动）
         ShellManager.warmup(this)
-        // 远程调试：安装即用，进程一被创建就接上（未配置或已关闭时自动跳过）
-        com.byd.ls.remote.RemoteAgent.start(this)
         // 60s 健康采样环：只写系统侧事实（窗口数/绑定/通道/卡片），并负责第一层自愈
         if (isMainProcess()) com.byd.ls.service.HealthMonitor.start(this)
+        // 1.5.6beta7.16：熄火功能保活（开关打开才启动；ACC OFF 时持锁/压背光/网络维持）
+        if (isMainProcess() && GesturePrefs.accKeepalive) com.byd.ls.service.AccKeepAlive.start(this)
+        // 2026-12-17：自动点击弹窗（开关打开才启动轮询；关闭时零开销）
+        if (isMainProcess()) com.byd.ls.service.PopupAutoConfirm.init(this)
         // 每次进程被拉起都确保 uid 2000 看门狗在跑：
         // 看门狗是"进程被杀后唯一的外部救援"，而它自己也会在 ROM 清理/换脚本时消失。
         // 所有拉起路径（开机、JobScheduler、闹钟、看门狗自己）最终都会走这里，等于给自己上保险。
@@ -181,7 +229,7 @@ class LsApp : Application() {
     }
 
     private fun isMainProcess(): Boolean = try {
-        android.app.Application.getProcessName() == packageName
+        ProcessIdentity.isMain(android.app.Application.getProcessName())
     } catch (_: Throwable) { true }
 
     private fun currentProcessName(): String =

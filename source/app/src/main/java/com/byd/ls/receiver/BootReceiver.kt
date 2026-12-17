@@ -63,6 +63,23 @@ class BootReceiver : BroadcastReceiver() {
         LsLog.enabled = GesturePrefs.logEnabled
         LsLog.i(TAG, "收到广播 $action")
 
+        // 压制小迪不依赖手势总开关：开机/亮屏/TICK 都走同一入口，内部 60s 节流。
+        // 真开机静默窗内先跳过，下一次 TICK 再试，避免和迪加抢 adbd。
+        if (GesturePrefs.xiaodiSuppressed) {
+            runCatching {
+                com.byd.ls.shell.XiaodiSwitch.onWake(app, "boot:$action", bootQuietMs())
+            }
+        }
+        // BYD 日志禁用不依赖手势总开关；开机/亮屏/进程启动强制复查，TICK 只做低频兜底。
+        runCatching {
+            com.byd.ls.shell.BydLogSwitch.onWake(
+                app,
+                "boot:$action",
+                bootQuietMs(),
+                force = action != ACTION_CLUSTER_TICK
+            )
+        }
+
         // TICK 是 15s/30s 链式心跳，正常时不再每轮写 boot.log；只在异常/自愈时落盘。
         if (action != ACTION_CLUSTER_TICK) {
             writeBootLog(app, "action=$action enabled=${GesturePrefs.enabled} grantDone=${GesturePrefs.grantDone}")
@@ -257,18 +274,6 @@ class BootReceiver : BroadcastReceiver() {
                             withTimeoutOrNull(20_000L) {
                                 runCatching { PrivilegeBootstrap.repair(app) }
                             }
-                        }
-                        // 用户打开过“禁用 BYD 诊断日志”时，开机在 ADB 成功分支幂等重放 tag 压制。
-                        // 放在这里而不是 TICK：TICK 是高频路径，不能每轮跑脚本。
-                        if (GesturePrefs.bydLogDisabled) {
-                            val ok = runBlocking {
-                                withTimeoutOrNull(20_000L) {
-                                    runCatching { com.byd.ls.shell.BydLogSwitch.reapplyIfNeeded(app) }
-                                        .getOrDefault(false)
-                                } ?: false
-                            }
-                            LsLog.i(TAG, "BYD 诊断日志开机对账=${if (ok) "ok" else "fail/absent"}")
-                            writeBootLog(app, "byd-log reapply=${if (ok) "ok" else "fail/absent"}")
                         }
                     } else {
                         LsLog.i(TAG, "未自动连上 ADB 端点，使用已有权限做无障碍自愈")

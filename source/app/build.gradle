@@ -31,9 +31,8 @@ android {
         // DiLink 4.0 = Android 10 = API 29。min/target 都锁 29，避免高版本 API 误用。
         minSdk 29
         targetSdk 29
-        versionCode 2698
-        versionName "1.5.4.46"
-        buildConfigField "boolean", "PUBLIC_BUILD", "true"
+        versionCode 2699
+        versionName "1.5.6.2"
 
         // 只保留车载实际用到的语言：appcompat/material 自带几十种语言的字符串，
         // resources.arsc 里 953 KB 有一大半是它们（实测砍掉后包体少约 700 KB）。
@@ -62,7 +61,7 @@ android {
 
     buildFeatures {
         viewBinding true
-        buildConfig true          // RemoteConfig 用 BuildConfig.DEBUG 判断是否允许 ws://（仅模拟器）
+        buildConfig true          // Ver 读 BuildConfig.VERSION_NAME
     }
 
     buildTypes {
@@ -145,9 +144,6 @@ dependencies {
     // BYD framework 编译期 stub（由 helper/stub 生成，tools/build-framework-stub.sh）：
     // 只为让 App 能 extends AbsBYDAuto*Listener（具名回调），compileOnly → 不进 APK。
     compileOnly files('libs/byd-framework-stub.jar')
-
-    // 远程调试的车机侧 WS 客户端（只做出向连接；纯 Java，无 native）
-    implementation 'org.java-websocket:Java-WebSocket:1.5.6'
 
     // 1.2.22：Shizuku 通道与 ShizukuCompat 反射层已整体删除，aidl 依赖一并移除，
     // ADB 只保留 adblib 一路（现场要求"只保留一路授权"）。

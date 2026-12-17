@@ -19,6 +19,8 @@ import com.byd.ls.config.GesturePrefs
 import com.byd.ls.databinding.ActivityMainBinding
 import com.byd.ls.guard.DaemonGuard
 import com.byd.ls.service.A11yHealer
+import com.byd.ls.service.AccKeepAlive
+import com.byd.ls.service.PopupAutoConfirm
 import com.byd.ls.service.BootJobService
 import com.byd.ls.service.ClusterCardKeeper
 import com.byd.ls.service.LsAccessibilityService
@@ -29,8 +31,6 @@ import com.byd.ls.shell.AdbManager
 import com.byd.ls.shell.PrivilegeBootstrap
 import com.byd.ls.shell.ShellManager
 import com.byd.ls.receiver.HeartbeatReceiver
-import com.byd.ls.remote.RemoteAgent
-import com.byd.ls.remote.RemoteConfig
 import com.byd.ls.util.LsLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -53,8 +53,22 @@ class MainActivity : AppCompatActivity() {
     private var suppress = false
     /** BYD 诊断日志开关执行中：防止连点与状态回写打架 */
     private var bydBusy = false
+    /** 压制小迪开关执行中：防止连点与状态回写打架 */
+    private var xiaodiBusy = false
+    /** 压制小迪程序化回写开关状态时抑制监听回调，避免和日志/BYD 开关互相干扰 */
+    private var suppressXiaodi = false
+    /** BYD 日志程序化回写开关状态时抑制监听回调 */
+    private var suppressBydLog = false
+    /** 最近一次小迪真实状态，供状态页显示“已压制/仍在录音/待通道” */
+    @Volatile
+    private var xiaodiActual = com.byd.ls.shell.XiaodiSwitch.State.UNKNOWN
+    /** 最近一次 BYD 日志真实状态，供状态页显示已禁用/待通道/部分生效 */
+    @Volatile
+    private var bydActual = com.byd.ls.shell.BydLogSwitch.State.UNKNOWN
     /** 记录当前是否为夜间，uiMode 变化时据此重建界面换色。 */
     private var lastNight = false
+    private val clusterSwitchBindings = mutableListOf<Pair<android.widget.Switch, () -> Boolean>>()
+    private var suppressCluster = false
 
     // =====================================================================
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,12 +90,15 @@ class MainActivity : AppCompatActivity() {
         bindEdgeWidths()
         bindSensitivity()
         bindGrant()
+        bindAdbEntry()
         bindLog()
+        bindXiaodi()
         bindBydLog()
         bindCluster()
         GesturePrefs.writeCardFlag(applicationContext)
         bindActions()
-        bindRemoteDebug()
+        bindAccKeepalive()
+        bindPopupAutoConfirm()
 
         refreshStatus()
         runCatching { installTabs() }
@@ -151,7 +168,17 @@ class MainActivity : AppCompatActivity() {
             return null
         }
 
-        content.removeView(original)
+        // 1.5.5：设置页要搬的三张卡先解析；任何一张缺失都在拆原布局前抛错，
+        // 避免 installTabs 半途失败把整个界面留白。
+        val grantCard = cardOf(R.id.btn_activate)
+            ?: error("installTabs: 缺少 ADB 授权卡")
+        val adbEntryCard = cardOf(R.id.card_adb_entry)
+            ?: error("installTabs: 缺少打开 ADB 调试卡")
+        val maintenanceCard = cardOf(R.id.card_maintenance)
+            ?: error("installTabs: 缺少维护卡")
+        val keepAliveCard = cardOf(R.id.switch_acc_keepalive)
+            ?: error("installTabs: 缺少熄火功能保活卡")
+
         val frame = android.widget.FrameLayout(this)
         val scroll = android.widget.ScrollView(this)
         scroll.setBackgroundColor(uiColor(R.color.bg_root))
@@ -172,8 +199,8 @@ class MainActivity : AppCompatActivity() {
             (cand.parent as? android.view.ViewGroup)?.removeView(cand)
         }
 
-        // 1.4.146：四张卡都按手势页的半宽卡排，两列向下：
-        //   左列：仪表卡片、油耗；右列：音乐、胎压。高度更均衡，也没有全宽卡打断节奏。
+        // 1.4.146：所有卡片都按手势页的半宽卡排，两列向下：
+        //   左列：仪表卡片、音乐；右列：油耗、胎压。高度更均衡，也没有全宽卡打断节奏。
         val grid = android.widget.LinearLayout(this)
         grid.orientation = android.widget.LinearLayout.HORIZONTAL
         val left = android.widget.LinearLayout(this)
@@ -191,9 +218,9 @@ class MainActivity : AppCompatActivity() {
         // 1.4.161：元素设置提到最上（按钮在上、小字在下），三个显示开关连排
         fuel.addView(elementRow("油耗元素（标题/数值/单位 的颜色·大小·粗细·描边）",
             arrayOf("cap", "num", "unit")))
-        fuel.addView(switchRow("综合油耗", GesturePrefs.showTotal) { GesturePrefs.showTotal = it })
-        fuel.addView(switchRow("本次油耗", GesturePrefs.showOil) { GesturePrefs.showOil = it })
-        fuel.addView(switchRow("本次电耗", GesturePrefs.showElec) { GesturePrefs.showElec = it })
+        fuel.addView(switchRow("综合油耗", { GesturePrefs.showTotal }) { GesturePrefs.showTotal = it })
+        fuel.addView(switchRow("本次油耗", { GesturePrefs.showOil }) { GesturePrefs.showOil = it })
+        fuel.addView(switchRow("本次电耗", { GesturePrefs.showElec }) { GesturePrefs.showElec = it })
         fuel.addView(nudgeRow("油耗栏上下移动（每次 4px）",
             onUp = { GesturePrefs.fuelDy -= 4 }, onDown = { GesturePrefs.fuelDy += 4 },
             label = { "上下偏移 " + GesturePrefs.fuelDy + " px" }))
@@ -201,7 +228,7 @@ class MainActivity : AppCompatActivity() {
 
         val tyre = cardBox()
         // 1.4.161：开关并入标题栏，不再显示「显示胎压」副标题
-        tyre.addView(sectionTitleSwitch("胎压卡片", GesturePrefs.showTyre) { GesturePrefs.showTyre = it })
+        tyre.addView(sectionTitleSwitch("胎压卡片", { GesturePrefs.showTyre }) { GesturePrefs.showTyre = it })
         tyre.addView(elementRow("胎压/ADAS 状态（颜色·大小·粗细·描边）",
             arrayOf("tnum", "tunit", "adas")))
         tyre.addView(nudge4Row("保电/云辇状态位置（每次 4px）",
@@ -215,7 +242,7 @@ class MainActivity : AppCompatActivity() {
 
         val music = cardBox()
         // 1.4.161：改名「音乐卡片」，开关并入标题栏，不再显示「显示音乐窗口」副标题
-        music.addView(sectionTitleSwitch("音乐卡片", GesturePrefs.showMusic) { GesturePrefs.showMusic = it })
+        music.addView(sectionTitleSwitch("音乐卡片", { GesturePrefs.showMusic }) { GesturePrefs.showMusic = it })
         music.addView(elementRow("音乐元素（曲名/歌手/歌词 的颜色·大小·粗细·描边）",
             arrayOf("title", "artist", "lcur", "lprev", "lfar")))
         music.addView(nudge4Row("音乐卡片位置（每次 4px）",
@@ -231,9 +258,51 @@ class MainActivity : AppCompatActivity() {
 
         col.addView(grid)
 
+        // 5.5：设置页第一行两列（ADB 权限授权｜打开 ADB 调试）；下方维护卡（日志 / 压制小迪 /
+        // BYD 日志）与熄火保活卡整宽顺排，不留空白列。
+        val settingsScroll = android.widget.ScrollView(this)
+        settingsScroll.setBackgroundColor(uiColor(R.color.bg_root))
+        settingsScroll.isFillViewport = true
+        val settingsCol = android.widget.LinearLayout(this)
+        settingsCol.orientation = android.widget.LinearLayout.VERTICAL
+        settingsCol.setPadding(dp(36), dp(36), dp(36), dp(64) + 40)
+
+        val settingsGrid = android.widget.LinearLayout(this)
+        settingsGrid.orientation = android.widget.LinearLayout.HORIZONTAL
+        settingsGrid.gravity = Gravity.TOP
+        settingsGrid.isBaselineAligned = false
+
+        val leftCol = android.widget.LinearLayout(this)
+        leftCol.orientation = android.widget.LinearLayout.VERTICAL
+        val rightCol = android.widget.LinearLayout(this)
+        rightCol.orientation = android.widget.LinearLayout.VERTICAL
+
+        (grantCard.parent as? android.view.ViewGroup)?.removeView(grantCard)
+        (maintenanceCard.parent as? android.view.ViewGroup)?.removeView(maintenanceCard)
+        (adbEntryCard.parent as? android.view.ViewGroup)?.removeView(adbEntryCard)
+        (keepAliveCard.parent as? android.view.ViewGroup)?.removeView(keepAliveCard)
+
+        // 公开版没有 Root 卡：第一行两列并排（ADB 授权｜打开 ADB 调试），
+        // 下方维护卡与熄火保活卡整宽顺排，避免右侧列留白。
+        fun cardLp() = android.widget.LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(20) }
+
+        leftCol.addView(grantCard, cardLp())
+        rightCol.addView(adbEntryCard, cardLp())
+
+        settingsGrid.addView(leftCol, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+        settingsGrid.addView(android.view.View(this), android.widget.LinearLayout.LayoutParams(dp(20), 1))
+        settingsGrid.addView(rightCol, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+        settingsCol.addView(settingsGrid)
+        settingsCol.addView(maintenanceCard, cardLp())
+        settingsCol.addView(keepAliveCard, cardLp())
+        settingsScroll.addView(settingsCol)
+        // 所有卡片搬完、页面搭完才把原布局摘下来；中途异常时原两列界面仍在，不会白屏。
+        content.removeView(original)
         frame.addView(original, android.view.ViewGroup.LayoutParams(-1, -1))
         frame.addView(scroll, android.view.ViewGroup.LayoutParams(-1, -1))
+        frame.addView(settingsScroll, android.view.ViewGroup.LayoutParams(-1, -1))
         scroll.visibility = android.view.View.GONE
+        settingsScroll.visibility = android.view.View.GONE
 
         val bar = android.widget.LinearLayout(this)
         bar.orientation = android.widget.LinearLayout.HORIZONTAL
@@ -243,17 +312,22 @@ class MainActivity : AppCompatActivity() {
         frame.addView(bar, lp)
         val tab1 = tabButton("手势")
         val tab2 = tabButton("仪表")
+        val tab3 = tabButton("设置")
         bar.addView(tab1, android.widget.LinearLayout.LayoutParams(0, -1, 1f))
         bar.addView(tab2, android.widget.LinearLayout.LayoutParams(0, -1, 1f))
-        fun select(instrument: Boolean) {
-            scroll.visibility = if (instrument) android.view.View.VISIBLE else android.view.View.GONE
-            original.visibility = if (instrument) android.view.View.GONE else android.view.View.VISIBLE
-            tab1.setTextColor(if (instrument) uiColor(R.color.text_secondary) else uiColor(R.color.text_primary))
-            tab2.setTextColor(if (instrument) uiColor(R.color.text_primary) else uiColor(R.color.text_secondary))
+        bar.addView(tab3, android.widget.LinearLayout.LayoutParams(0, -1, 1f))
+        fun select(page: Int) {
+            original.visibility = if (page == 0) android.view.View.VISIBLE else android.view.View.GONE
+            scroll.visibility = if (page == 1) android.view.View.VISIBLE else android.view.View.GONE
+            settingsScroll.visibility = if (page == 2) android.view.View.VISIBLE else android.view.View.GONE
+            tab1.setTextColor(uiColor(if (page == 0) R.color.text_primary else R.color.text_secondary))
+            tab2.setTextColor(uiColor(if (page == 1) R.color.text_primary else R.color.text_secondary))
+            tab3.setTextColor(uiColor(if (page == 2) R.color.text_primary else R.color.text_secondary))
         }
-        tab1.setOnClickListener { select(false) }
-        tab2.setOnClickListener { select(true) }
-        select(false)
+        tab1.setOnClickListener { select(0) }
+        tab2.setOnClickListener { select(1) }
+        tab3.setOnClickListener { select(2) }
+        select(0)
 
         (original as android.view.ViewGroup).clipToPadding = false
         content.addView(frame)
@@ -314,7 +388,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 1.4.161：卡片标题栏右侧带开关，替代单独的“显示xxx”小标题 */
-    private fun sectionTitleSwitch(t: String, checked: Boolean, onChange: (Boolean) -> Unit): android.view.View {
+    private fun sectionTitleSwitch(t: String, get: () -> Boolean, onChange: (Boolean) -> Unit): android.view.View {
         val row = android.widget.LinearLayout(this)
         row.orientation = android.widget.LinearLayout.HORIZONTAL
         row.gravity = android.view.Gravity.CENTER_VERTICAL
@@ -326,11 +400,13 @@ class MainActivity : AppCompatActivity() {
         tv.setTextColor(uiColor(R.color.text_primary))
         row.addView(tv, android.widget.LinearLayout.LayoutParams(0, -1, 1f))
         val sw = android.widget.Switch(this)
-        sw.isChecked = checked
+        sw.isChecked = get()
         sw.setOnCheckedChangeListener { _, v ->
+            if (suppressCluster) return@setOnCheckedChangeListener
             onChange(v)
             onCardFlagsChanged()
         }
+        clusterSwitchBindings += sw to get
         row.addView(sw)
         return row
     }
@@ -360,11 +436,11 @@ class MainActivity : AppCompatActivity() {
         if (!com.byd.ls.cluster.FeatureGate.card() || !com.byd.ls.cluster.FeatureGate.vehicle()) {
             com.byd.ls.shell.FidDirect.stop()
         }
-        if (!com.byd.ls.cluster.FeatureGate.card() || !com.byd.ls.cluster.FeatureGate.vehicle()) {
+        if (!com.byd.ls.cluster.FeatureGate.card() || !com.byd.ls.cluster.FeatureGate.fuel()) {
             com.byd.ls.shell.BydDirect.unregisterStatisticListener()
         }
     }
-    private fun switchRow(name: String, checked: Boolean, onChange: (Boolean) -> Unit): android.view.View {
+    private fun switchRow(name: String, get: () -> Boolean, onChange: (Boolean) -> Unit): android.view.View {
         val row = android.widget.LinearLayout(this)
         row.orientation = android.widget.LinearLayout.HORIZONTAL
         row.gravity = android.view.Gravity.CENTER_VERTICAL
@@ -376,11 +452,13 @@ class MainActivity : AppCompatActivity() {
         tv.setTextColor(uiColor(R.color.text_primary))
         row.addView(tv, android.widget.LinearLayout.LayoutParams(0, -1, 1f))
         val sw = android.widget.Switch(this)
-        sw.isChecked = checked
+        sw.isChecked = get()
         sw.setOnCheckedChangeListener { _, v ->
+            if (suppressCluster) return@setOnCheckedChangeListener
             onChange(v)
             onCardFlagsChanged()
         }
+        clusterSwitchBindings += sw to get
         row.addView(sw)
         return row
     }
@@ -485,6 +563,43 @@ class MainActivity : AppCompatActivity() {
         }.apply { isDaemon = true; name = "ls-wd"; start() }
         refreshStatus()
         refreshBydLogState()
+        refreshXiaodiState()
+        refreshAdbEntry()
+        // 打开面板即对齐全部状态：手势页/仪表页的开关与状态行都按 prefs 重新读一遍，
+        // 开关与状态行都按 prefs 重新读一遍。
+        refreshLyricOffset()
+        syncGestureSwitches()
+        syncClusterSwitches()
+    }
+
+    /** 手势页所有开关/滑杆按 prefs 重新对齐（抑制监听回调，避免写回抖动）。 */
+    private fun syncGestureSwitches() {
+        suppress = true
+        b.switchEnable.isChecked = GesturePrefs.enabled
+        b.switchProjectionFull.isChecked = GesturePrefs.projectionFullOnBoot
+        b.switchAccKeepalive.isChecked = GesturePrefs.accKeepalive
+        b.switchAutoConfirm.isChecked = GesturePrefs.popupAutoConfirm
+        b.switchDebugEdge.isChecked = GesturePrefs.debugEdgeVisible
+        b.switchAc.isChecked = GesturePrefs.acEnabled
+        b.switchAc.isEnabled = GesturePrefs.enabled
+        b.seekEdgeLeft.progress = GesturePrefs.edgeLeftDp - GesturePrefs.MIN_EDGE_DP
+        b.tvEdgeLeftValue.text = "${GesturePrefs.edgeLeftDp} dp"
+        b.seekEdgeRight.progress = GesturePrefs.edgeRightDp - GesturePrefs.MIN_EDGE_DP
+        b.tvEdgeRightValue.text = "${GesturePrefs.edgeRightDp} dp"
+        b.seekEdgeBottom.progress = GesturePrefs.edgeBottomDp - GesturePrefs.MIN_EDGE_DP
+        b.tvEdgeBottomValue.text = "${GesturePrefs.edgeBottomDp} dp"
+        b.seekSens.progress = GesturePrefs.sensitivity
+        b.tvSensValue.text = GesturePrefs.sensitivity.toString()
+        suppress = false
+        updateSwitchHint()
+        updateThresholdText()
+    }
+
+    /** 仪表页元素开关按 prefs 重新对齐。 */
+    private fun syncClusterSwitches() {
+        suppressCluster = true
+        clusterSwitchBindings.forEach { (sw, get) -> sw.isChecked = get() }
+        suppressCluster = false
     }
 
     // =====================================================================
@@ -494,6 +609,7 @@ class MainActivity : AppCompatActivity() {
         suppress = true
         b.switchEnable.isChecked = GesturePrefs.enabled
         b.switchProjectionFull.isChecked = GesturePrefs.projectionFullOnBoot
+        b.switchAccKeepalive.isChecked = GesturePrefs.accKeepalive
         b.switchDebugEdge.isChecked = GesturePrefs.debugEdgeVisible
         suppress = false
         updateSwitchHint()
@@ -504,7 +620,7 @@ class MainActivity : AppCompatActivity() {
             GesturePrefs.writeEnabledFlag(this)
             if (checked) {
                 if (!Settings.canDrawOverlays(this)) {
-                    toast("还没有悬浮窗权限，请先点「一键启动 / 修复」")
+                    toast("还没有悬浮窗权限，请先到「设置」页点「一键获取ADB」")
                 }
                 GlobalGestureService.start(this)
                 GuardService.start(this)
@@ -641,7 +757,7 @@ class MainActivity : AppCompatActivity() {
         }
 
     // =====================================================================
-    //  一键启动 / 修复（唯一的授权入口：内置 ADB 自授权）
+    //  一键获取ADB（唯一的授权入口：内置 ADB 自授权）
     // =====================================================================
     private fun bindGrant() {
         b.btnActivate.setOnClickListener { doActivate() }
@@ -654,7 +770,7 @@ class MainActivity : AppCompatActivity() {
     private fun doActivate() {
         if (waitingAllow) {
             waitingAllow = false
-            b.btnActivate.text = "一键启动 / 修复（推荐）"
+            b.btnActivate.text = "一键获取ADB"
             b.btnActivate.isEnabled = true
             toast("已取消等待授权")
             return
@@ -662,8 +778,9 @@ class MainActivity : AppCompatActivity() {
         if (oneTapRunning) return
         oneTapRunning = true
         b.btnActivate.isEnabled = false
-        b.btnActivate.text = "正在启动…"
-        b.tvGrantResult.text = "正在一键启动…"
+        b.btnActivate.text = "正在获取 ADB…"
+        b.tvGrantResult.visibility = View.VISIBLE
+        b.tvGrantResult.text = "正在获取 ADB…"
         lifecycleScope.launch {
             val result = try {
                 withContext(Dispatchers.IO) {
@@ -672,7 +789,7 @@ class MainActivity : AppCompatActivity() {
                             b.tvGrantResult.text = p.text
                             b.btnActivate.text = when {
                                 p.waiting -> "取消等待授权"
-                                p.stage == PrivilegeBootstrap.Stage.DONE -> "一键启动 / 修复（推荐）"
+                                p.stage == PrivilegeBootstrap.Stage.DONE -> "一键获取ADB"
                                 else -> "正在执行…"
                             }
                             b.btnActivate.isEnabled = p.waiting
@@ -690,11 +807,11 @@ class MainActivity : AppCompatActivity() {
                 oneTapRunning = false
                 waitingAllow = false
             }
-            b.btnActivate.text = "一键启动 / 修复（推荐）"
+            b.btnActivate.text = "一键获取ADB"
             b.btnActivate.isEnabled = true
             b.tvGrantResult.text = result.lines.joinToString("\n")
             b.tvGrantResult.setTextColor(uiColor(if (result.ok) R.color.state_ok else R.color.state_warn))
-            toast(if (result.ok) "一键启动完成，请查看运行状态" else "部分步骤失败，请查看结果区")
+            toast(if (result.ok) "ADB 获取完成，请查看运行状态" else "部分步骤失败，请查看结果区")
             refreshStatus()
         }
     }
@@ -702,9 +819,46 @@ class MainActivity : AppCompatActivity() {
     private fun showNeedPortDialog() {
         android.app.AlertDialog.Builder(this)
             .setTitle("未检测到 ADB 端口")
-            .setMessage("车机没有打开 USB 调试（127.0.0.1:5555 未监听）。\n\n请到车机 设置→开发者选项 打开 USB 调试，然后回来再点一次「一键启动 / 修复」。")
-            .setPositiveButton("知道了", null)
+            .setMessage("车机没有打开 USB 调试（127.0.0.1:5555 未监听）。\n\n点下面的「打开 ADB 调试」进入车机页面打开无线 ADB，然后回来再点一次「一键获取ADB」。")
+            .setPositiveButton("打开 ADB 调试") { _, _ -> openAdbEntry() }
+            .setNegativeButton("知道了", null)
             .show()
+    }
+
+    // =====================================================================
+    //  打开 ADB 调试（原生入口：只跳到车机页面，不自动点任何开关）
+    // =====================================================================
+    private fun bindAdbEntry() {
+        b.btnAdbEntry.setOnClickListener { openAdbEntry() }
+        refreshAdbEntry()
+    }
+
+    private fun refreshAdbEntry() {
+        lifecycleScope.launch {
+            val up = withContext(Dispatchers.IO) {
+                com.byd.ls.shell.AdbEndpoint.probe()
+            }
+            b.tvAdbEntryState.text =
+                if (up) "端口 5555：已监听" else "端口 5555：未监听（可在页面里打开无线 ADB）"
+            b.tvAdbEntryState.setTextColor(uiColor(if (up) R.color.state_ok else R.color.state_warn))
+            b.btnAdbEntry.text = if (up) "进入 ADB 设置（已开启）" else "一键打开 ADB 调试"
+        }
+    }
+
+    private fun openAdbEntry() {
+        b.btnAdbEntry.isEnabled = false
+        b.tvAdbEntryResult.visibility = View.VISIBLE
+        b.tvAdbEntryResult.setTextColor(uiColor(R.color.text_secondary))
+        b.tvAdbEntryResult.text = "正在打开…"
+        val r = DevToolsEntry.open(this)
+        if (r.ok) {
+            b.tvAdbEntryResult.text = "已打开：${r.target.label}"
+        } else {
+            b.tvAdbEntryResult.setTextColor(uiColor(R.color.state_warn))
+            b.tvAdbEntryResult.text = "打开失败：${r.error ?: "当前固件没有可用的 ADB 页面"}"
+            toast("打开失败，请查看结果区")
+        }
+        b.btnAdbEntry.isEnabled = true
     }
 
     // =====================================================================
@@ -725,14 +879,110 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =====================================================================
+    //  压制小迪开关（打开后开机/亮屏保持，关闭恢复）
+    // =====================================================================
+    private fun bindXiaodi() {
+        suppressXiaodi = true
+        b.switchSuppressXiaodi.isChecked = GesturePrefs.xiaodiSuppressed
+        suppressXiaodi = false
+        b.tvSuppressXiaodiHint.text = getString(
+            if (GesturePrefs.xiaodiSuppressed) R.string.xiaodi_suppress_hint_checking
+            else R.string.xiaodi_suppress_hint_default
+        )
+        b.switchSuppressXiaodi.setOnCheckedChangeListener { _, checked ->
+            if (suppressXiaodi || xiaodiBusy) return@setOnCheckedChangeListener
+            applyXiaodi(checked)
+        }
+    }
+
+    private fun applyXiaodi(enable: Boolean) {
+        if (xiaodiBusy) return
+        xiaodiBusy = true
+        b.switchSuppressXiaodi.isEnabled = false
+        b.tvSuppressXiaodiHint.text = if (enable) "正在压制小迪…" else "正在恢复小迪…"
+        // 打开时先落 true，setSuppressed 的巡检互斥检查才放行；关闭时先落 false，
+        // 巡检看到 false 就不再补 STOP；失败再按分支回滚。
+        GesturePrefs.xiaodiSuppressed = enable
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.byd.ls.shell.XiaodiSwitch.setSuppressed(
+                        applicationContext,
+                        enable,
+                        if (enable) 2 else 3
+                    )
+                }.getOrDefault(false)
+            }
+            b.switchSuppressXiaodi.isEnabled = true
+            if (ok) {
+                GesturePrefs.xiaodiSuppressed = enable
+                toast(
+                    if (enable) "小迪常驻录音已压制，方向盘语音键仍可唤醒"
+                    else "小迪常驻监听已恢复"
+                )
+            } else if (enable) {
+                // 保留用户意图：通道恢复后由 TICK/亮屏巡检重试，不把开关回成关闭骗人。
+                GesturePrefs.xiaodiSuppressed = true
+                toast("已开启，但当前未生效；请确认 ADB 通道")
+            } else {
+                // 恢复失败不能写 false，否则开机巡检也不会再尝试恢复。
+                GesturePrefs.xiaodiSuppressed = true
+                suppressXiaodi = true
+                b.switchSuppressXiaodi.isChecked = true
+                suppressXiaodi = false
+                toast("恢复失败，小迪可能仍处于压制状态")
+            }
+            xiaodiBusy = false
+            refreshXiaodiState()
+            refreshStatus()
+        }
+    }
+
+    private fun refreshXiaodiState() {
+        if (xiaodiBusy) return
+        if (!GesturePrefs.xiaodiSuppressed) {
+            xiaodiActual = com.byd.ls.shell.XiaodiSwitch.State.UNKNOWN
+            suppressXiaodi = true
+            b.switchSuppressXiaodi.isChecked = false
+            suppressXiaodi = false
+            b.tvSuppressXiaodiHint.text = getString(R.string.xiaodi_suppress_hint_default)
+            renderLocalRows()
+            return
+        }
+        suppressXiaodi = true
+        b.switchSuppressXiaodi.isChecked = true
+        suppressXiaodi = false
+        lifecycleScope.launch {
+            val state = withContext(Dispatchers.IO) {
+                runCatching { com.byd.ls.shell.XiaodiSwitch.status(applicationContext) }
+                    .getOrDefault(com.byd.ls.shell.XiaodiSwitch.State.UNKNOWN)
+            }
+            if (xiaodiBusy) return@launch
+            xiaodiActual = state
+            b.tvSuppressXiaodiHint.text = getString(
+                when (state) {
+                    com.byd.ls.shell.XiaodiSwitch.State.SUPPRESSED -> R.string.xiaodi_suppress_hint_suppressed
+                    com.byd.ls.shell.XiaodiSwitch.State.ACTIVE -> R.string.xiaodi_suppress_hint_active
+                    else -> R.string.xiaodi_suppress_hint_waiting
+                }
+            )
+            renderLocalRows()
+        }
+    }
+
+    // =====================================================================
     //  BYD 诊断日志开关（默认关；打开后开机保持禁用）
     // =====================================================================
     private fun bindBydLog() {
-        suppress = true
+        suppressBydLog = true
         b.switchBydLog.isChecked = GesturePrefs.bydLogDisabled
-        suppress = false
+        suppressBydLog = false
+        b.tvBydLogHint.text = getString(
+            if (GesturePrefs.bydLogDisabled) R.string.byd_log_hint_pending
+            else R.string.byd_log_hint_default
+        )
         b.switchBydLog.setOnCheckedChangeListener { _, checked ->
-            if (suppress || bydBusy) return@setOnCheckedChangeListener
+            if (suppressBydLog || bydBusy) return@setOnCheckedChangeListener
             applyBydLog(checked)
         }
     }
@@ -740,26 +990,45 @@ class MainActivity : AppCompatActivity() {
     /** 每次回到首页都真实读一次车机状态；不再按 com.byd.logswitch 包判断。 */
     private fun refreshBydLogState() {
         if (bydBusy) return
+        b.tvBydLogHint.text = getString(
+            if (GesturePrefs.bydLogDisabled) R.string.byd_log_hint_pending
+            else R.string.byd_log_hint_default
+        )
         lifecycleScope.launch {
             val state = withContext(Dispatchers.IO) {
                 runCatching { com.byd.ls.shell.BydLogSwitch.status(applicationContext) }
                     .getOrElse { com.byd.ls.shell.BydLogSwitch.State.UNKNOWN }
             }
             if (bydBusy) return@launch
-            b.rowBydLog.visibility = View.VISIBLE
-            suppress = true
+            bydActual = state
+            suppressBydLog = true
             b.switchBydLog.isChecked = when (state) {
                 com.byd.ls.shell.BydLogSwitch.State.DISABLED -> true
+                com.byd.ls.shell.BydLogSwitch.State.PENDING -> GesturePrefs.bydLogDisabled
+                com.byd.ls.shell.BydLogSwitch.State.MIXED -> GesturePrefs.bydLogDisabled
                 com.byd.ls.shell.BydLogSwitch.State.ENABLED -> false
                 else -> GesturePrefs.bydLogDisabled
             }
-            suppress = false
-            // 真实状态与本地偏好对齐：开机重放依赖这个偏好；不能只刷 UI。
+            b.tvBydLogHint.text = getString(
+                when (state) {
+                    com.byd.ls.shell.BydLogSwitch.State.DISABLED -> R.string.byd_log_hint_disabled
+                    com.byd.ls.shell.BydLogSwitch.State.PENDING -> R.string.byd_log_hint_pending
+                    com.byd.ls.shell.BydLogSwitch.State.MIXED -> R.string.byd_log_hint_mixed
+                    else -> {
+                        if (GesturePrefs.bydLogDisabled) R.string.byd_log_hint_pending
+                        else R.string.byd_log_hint_default
+                    }
+                }
+            )
+            suppressBydLog = false
+            // 真实状态与本地偏好对齐：DISABLED 才写 true；ENABLED 写 false；
+            // PENDING/MIXED/UNKNOWN 保留用户意图，交给 onWake 补重放。
             when (state) {
                 com.byd.ls.shell.BydLogSwitch.State.DISABLED -> GesturePrefs.bydLogDisabled = true
                 com.byd.ls.shell.BydLogSwitch.State.ENABLED -> GesturePrefs.bydLogDisabled = false
                 else -> Unit
             }
+            renderLocalRows()
         }
     }
 
@@ -777,9 +1046,9 @@ class MainActivity : AppCompatActivity() {
                 GesturePrefs.bydLogDisabled = disabled
                 toast(if (disabled) "BYD 诊断日志已禁用，重启后保持" else "BYD 诊断日志已恢复")
             } else {
-                suppress = true
+                suppressBydLog = true
                 b.switchBydLog.isChecked = !disabled
-                suppress = false
+                suppressBydLog = false
                 toast("调试通道未连接，无法修改")
             }
             bydBusy = false
@@ -907,98 +1176,41 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =====================================================================
-    //  远程调试（首页开关卡片 + 长按副标题改地址）
+    //  熄火功能保活（1.5.6beta7.16）：ACC OFF 时主进程内保活
     // =====================================================================
-    private fun bindRemoteDebug() {
-        syncRemoteSwitch()
-        b.switchRemote.setOnCheckedChangeListener { _, checked ->
-            if (suppress) return@setOnCheckedChangeListener
-            RemoteConfig.setEnabled(applicationContext, checked)
-            if (checked) {
-                RemoteAgent.start(applicationContext)
-                toast("远程调试已开启")
-            } else {
-                RemoteAgent.stop(applicationContext)
-                toast("远程调试已关闭")
-            }
-            refreshStatus()
-        }
-        b.tvSubtitle.setOnLongClickListener {
-            if (com.byd.ls.BuildConfig.PUBLIC_BUILD) return@setOnLongClickListener false
-            showRemoteDialog()
-            true
-        }
-        b.tvSubtitle.setOnClickListener {
-            if (com.byd.ls.BuildConfig.PUBLIC_BUILD) return@setOnClickListener
-            if (RemoteAgent.stateText.startsWith("未配置")) showRemoteDialog()
-        }
-    }
-
-    private fun syncRemoteSwitch() {
+    private fun bindAccKeepalive() {
         suppress = true
-        b.switchRemote.isChecked = RemoteConfig.enabled(this)
+        b.switchAccKeepalive.isChecked = GesturePrefs.accKeepalive
         suppress = false
+
+        b.switchAccKeepalive.setOnCheckedChangeListener { _, checked ->
+            if (suppress) return@setOnCheckedChangeListener
+            GesturePrefs.accKeepalive = checked
+            if (checked) {
+                AccKeepAlive.start(applicationContext)
+                toast("熄火功能保活已开启")
+            } else {
+                AccKeepAlive.stop()
+                toast("熄火功能保活已关闭")
+            }
+        }
     }
 
-    private fun showRemoteDialog() {
-        if (com.byd.ls.BuildConfig.PUBLIC_BUILD) return
-        val ctx = applicationContext
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), 0)
-        }
-        val status = TextView(this).apply {
-            text = "状态：${RemoteAgent.stateText}\n设备 ID：${RemoteConfig.deviceId(ctx)}"
-            setTextColor(uiColor(R.color.text_tertiary))
-            textSize = 12f
-        }
-        val edit = android.widget.EditText(this).apply {
-            setText(RemoteConfig.url(ctx))
-            setHint("wss://你的域名/agent")
-            textSize = 13f
-            setSingleLine(false)
-        }
-        val editSecret = android.widget.EditText(this).apply {
-            setText(RemoteConfig.bootstrap(ctx))
-            setHint("注册口令（一般不用改）")
-            textSize = 13f
-            setSingleLine(false)
-        }
-        box.addView(status)
-        box.addView(edit)
-        box.addView(editSecret)
+    // =====================================================================
+    //  自动点击弹窗（2026-12-17）：手势页右列底部卡片
+    //  打开 = 自动点白名单弹窗的「确定」；关闭 = 停止点击并停掉全部探测（零轮询）
+    // =====================================================================
+    private fun bindPopupAutoConfirm() {
+        suppress = true
+        b.switchAutoConfirm.isChecked = GesturePrefs.popupAutoConfirm
+        suppress = false
 
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("远程调试")
-            .setView(box)
-            .setPositiveButton("保存并重连") { _, _ ->
-                val url = edit.text.toString().trim()
-                val secret = editSecret.text.toString().trim()
-                if (!url.startsWith("wss://")) {
-                    toast("地址必须以 wss:// 开头")
-                    return@setPositiveButton
-                }
-                RemoteConfig.setUrl(applicationContext, url)
-                if (secret.isNotEmpty()) RemoteConfig.setBootstrap(applicationContext, secret)
-                RemoteConfig.setEnabled(applicationContext, true)
-                syncRemoteSwitch()
-                RemoteAgent.stop(applicationContext)
-                RemoteAgent.start(applicationContext)
-                toast("已保存，2 秒后开始连接")
-            }
-            .setNegativeButton("取消", null)
-            .setNeutralButton(if (RemoteAgent.stateText == "已连接") "断开" else "连接") { _, _ ->
-                if (RemoteAgent.stateText == "已连接") {
-                    RemoteConfig.setEnabled(applicationContext, false)
-                    syncRemoteSwitch()
-                    RemoteAgent.stop(applicationContext)
-                } else {
-                    RemoteConfig.setEnabled(applicationContext, true)
-                    syncRemoteSwitch()
-                    RemoteAgent.start(applicationContext)
-                }
-            }
-            .show()
+        b.switchAutoConfirm.setOnCheckedChangeListener { _, checked ->
+            if (suppress) return@setOnCheckedChangeListener
+            GesturePrefs.popupAutoConfirm = checked
+            PopupAutoConfirm.setEnabled(applicationContext, checked)
+            toast(if (checked) "自动点击弹窗已开启" else "自动点击弹窗已关闭")
+        }
     }
 
     // =====================================================================
@@ -1056,7 +1268,19 @@ class MainActivity : AppCompatActivity() {
             if (A11yHealer.canWriteSecureSettings(this)) "已授予" else "未授予（降级 shell）"
         localRows["开机自启任务"] = if (BootJobService.isScheduled(this)) "已排程" else "未排程"
         localRows["日志"] = if (GesturePrefs.logEnabled) "开启" else "关闭"
-        localRows["远程调试"] = RemoteAgent.stateText + "（长按标题可改地址）"
+        localRows["BYD 日志"] = when (bydActual) {
+            com.byd.ls.shell.BydLogSwitch.State.DISABLED -> "已禁用"
+            com.byd.ls.shell.BydLogSwitch.State.PENDING -> "已设置（待通道）"
+            com.byd.ls.shell.BydLogSwitch.State.MIXED -> "部分生效（待修复）"
+            com.byd.ls.shell.BydLogSwitch.State.ENABLED -> "未禁用"
+            else -> if (GesturePrefs.bydLogDisabled) "待通道" else "关闭"
+        }
+        localRows["压制小迪"] = when {
+            !GesturePrefs.xiaodiSuppressed -> "关闭"
+            xiaodiActual == com.byd.ls.shell.XiaodiSwitch.State.SUPPRESSED -> "已开启（已压制）"
+            xiaodiActual == com.byd.ls.shell.XiaodiSwitch.State.ACTIVE -> "已开启（仍在录音）"
+            else -> "已开启（待通道）"
+        }
 
         renderRows()
     }

@@ -1,3 +1,16 @@
+## 1.5.6.2（versionCode 2699，2026-12-17）—— 设置页三标签 / 熄火保活 / 自动点击弹窗
+
+- **版本**：`versionCode 2699` / `versionName 1.5.6.2`；公开 code 2699 保证已装 1.5.4.46 / 2698 可覆盖升级。
+- **设置页三标签**：手势 / 仪表 / 设置；设置页第一行两列（ADB 权限授权｜打开 ADB 调试），下方维护卡与熄火保活卡整宽顺排，不留空白列。
+- **打开 ADB 调试**：按多媒体版本分流原生设置页；ADB 授权文案「一键获取ADB」，手动授权路径 `connectForAuthorization` 不变。
+- **熄火功能保活**：adblib(uid2000) `service call power 9`（20s wakeUp）/`37 null`（10s 压背光）+ 30s Wi-Fi/定位；不静默降级 LocalChannel；公开版无 Tailscale 分支。
+- **自动点击弹窗**：白名单两类弹窗（开机智能领航提示 + 远程导航推送），首击 100ms + 重试 100ms、单点 (330,308)；手势页右列底部开关，关闭即停探测。
+- **进程身份与维护**：主进程 `com.byd.autovideo`；新增压制小迪开关（`readfd.dex`）与 BYD 诊断日志加固（`byd-log-toggle.sh`）。
+- **稳定性修复**：adblib drain 200ms 截断慢命令、AdbKeepAlive 空闲重连假失败、`stopNavWatch` 精确匹配 `^ls-nav$`、`CardActivity` 熄屏自愈判定回退、清理死代码与导出面。
+- **公开边界**：远程调试整包删除（含 WebSocket 依赖与 Manifest 服务）；无 `ACTION_RPC`；不含 Root/Fission、优化仪表主题挂载、ADAS 组合卡片。
+- **构建/验证**：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**178 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；APK 1,580,217 B，sha256 `8cc4221e7f21dac7de5647be4b0b5106e8477e3c4f0424c1498eb1629b232751`。
+- **产物**：`apk/lingshou-1.5.6.2.apk`；历史 `v1.5.4.46`、`v1.5.4.6`、`v1.5.3` 保留。
+
 ## 1.5.4.46（versionCode 2698，2026-11-29）—— 恢复链节拍收口
 
 - **版本**：`versionCode 2698` / `versionName 1.5.4.46`；公开 code 2698 保证已装 1.5.4.6 / 2697 可覆盖升级。

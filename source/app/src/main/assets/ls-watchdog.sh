@@ -23,6 +23,9 @@
 # 日志：/data/local/tmp/ls-watchdog.log    单例：/data/local/tmp/ls-watchdog.pid
 
 PKG=com.byd.ls
+MAIN_PROC=com.byd.autovideo
+# 主进程名 16 字符，/proc/<pid>/comm 会截断到 15；判活只能看 cmdline。
+APP_UID=$(dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*userId=\([0-9][0-9]*\).*/\1/p' | head -n 1)
 # 1.5.4.44：/proc 根可覆盖，只为单测能喂假进程树；车机上永远是默认 /proc。
 PROC=${PROC:-/proc}
 A11Y=$PKG/$PKG.service.LsAccessibilityService
@@ -38,7 +41,6 @@ TICK=$PKG.cluster.TICK
 RESTART=$PKG.action.RESTART
 RESTARTRX=$PKG/$PKG.receiver.RestartReceiver
 CARD=$PKG/$PKG.cluster.ui.CardActivity
-CARD_FLAG=/sdcard/clusterlab_card_any.txt      # App 主进程写的卡片总开关，0=全关
 NLS=$PKG/$PKG.cluster.data.MediaListener
 LOG=/data/local/tmp/ls-watchdog.log
 PIDFILE=/data/local/tmp/ls-watchdog.pid
@@ -46,6 +48,7 @@ STAMP=/data/local/tmp/ls-watchdog.a11y
 HEAL=/data/local/tmp/ls-heal.req
 TICKSTAMP=/data/local/tmp/ls-watchdog.tick   # 上一轮循环墙钟秒（识别休眠唤醒）
 HEALHIST=/data/local/tmp/ls-watchdog.heal.hist  # 硬恢复时间戳，用于 10 分钟限流
+CARD_FLAG=/sdcard/clusterlab_card_any.txt      # App 主进程写的卡片总开关，0=全关
 SELF_APK=/data/local/tmp/ls-self.apk
 SELF_TS=/data/local/tmp/ls-self-reinstall.ts
 SELFHIST=/data/local/tmp/ls-self-reinstall.hist  # 本地重装时间戳，24h 内最多 3 次（1.5.4.33）
@@ -85,25 +88,44 @@ a11y_in_list() {
 }
 
 alive() {
-  # 1.5.4.44：只认主进程。以前 pidof/ps 都按“命令行里出现包名”判，native 守护（comm=ls.guard）
-  # 和 :guard 的命令行同样是 com.byd.ls，主进程被杀后仍判“活着”，没人拉起，卡片一直空着。
-  # 现在先取候选 pid，再按 /proc/<pid>/comm 精确确认：主进程 comm 就是包名，守护是 ls.guard。
+  # 1.5.6beta1：主进程名 com.byd.autovideo 是 16 字符，Linux comm 只有 15 字符，
+  # 不能再按 comm == PKG 判活。这里按 /proc/<pid>/cmdline 完整匹配，排除 native
+  # 守护（comm=ls.guard），并尽量按 App UID 排除以后 OTA 装上的同名真实进程。
+  MAIN_PID=""
   cand=""
-  for p in $(pidof "$PKG" 2>/dev/null); do cand="$cand $p"; done
+  # pidof 全名在 16 字符时可能匹配不到（内核 comm 截断）；再试 15 字符前缀。
+  for p in $(pidof "$MAIN_PROC" 2>/dev/null) $(pidof "${MAIN_PROC%?}" 2>/dev/null); do cand="$cand $p"; done
   if [ -z "$cand" ]; then
-    # 部分 toybox 裁剪了 pidof，用 ps 兜底取候选 pid（取行内第一个数字列，兼容各版本列顺序）
-    cand=$(ps -A 2>/dev/null | awk -v pkg="$PKG" '{
-      if ($NF != pkg) next
-      for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) { print $i; break }
-    }')
+    # 裁剪版 toybox 没有 pidof 时，直接扫 /proc；只在没有候选时走这条慢路径。
+    for d in "$PROC"/[0-9]*; do
+      [ -d "$d" ] || continue
+      p=${d##*/}
+      [ -r "$d/cmdline" ] || continue
+      c=$(tr '\0' '\n' < "$d/cmdline" | head -n 1)
+      [ "$c" = "$MAIN_PROC" ] && cand="$cand $p"
+    done
   fi
   [ -n "$cand" ] || return 1
   for p in $cand; do
-    [ "$(cat "$PROC/$p/comm" 2>/dev/null)" = "$PKG" ] && return 0
-  done
-  # comm 完全读不到（受限环境/测试桩）：保守当作活着，宁可漏拉不可狂拉
-  for p in $cand; do
-    [ -r "$PROC/$p/comm" ] || return 0
+    if [ ! -r "$PROC/$p/cmdline" ]; then
+      # cmdline 读不到（受限环境）：保守判活，宁可漏拉不可狂拉。
+      MAIN_PID=$p
+      return 0
+    fi
+    c=$(tr '\0' '\n' < "$PROC/$p/cmdline" | head -n 1)
+    if [ -z "$c" ]; then
+      # cmdline 读不到（受限环境）：保守判活，宁可漏拉不可狂拉。
+      MAIN_PID=$p
+      return 0
+    fi
+    [ "$c" = "$MAIN_PROC" ] || continue
+    [ "$(cat "$PROC/$p/comm" 2>/dev/null)" = "ls.guard" ] && continue
+    if [ -n "$APP_UID" ]; then
+      uid=$(stat -c %u "$PROC/$p" 2>/dev/null)
+      [ -z "$uid" ] || [ "$uid" = "$APP_UID" ] || continue
+    fi
+    MAIN_PID=$p
+    return 0
   done
   return 1
 }
@@ -113,8 +135,11 @@ alive() {
 # 进程只活了 26s，force-stop 把通知监听解绑，系统 10 分钟后才重绑，歌词空 10 分钟。
 # 刚起 5 分钟内绝不 force-stop，交给 ensure_a11y 继续软重绑。
 process_age_sec() {
-  et=$(ps -A -o PID,ETIME,NAME 2>/dev/null | awk -v pkg="$PKG" '$3==pkg {print $2; exit}')
+  alive || { echo -1; return; }
+  et=$(ps -A -o PID,ETIME 2>/dev/null | awk -v pid="$MAIN_PID" '$1==pid {print $2; exit}')
   [ -n "$et" ] || { echo -1; return; }
+  # ps 输出异常（某些 toybox 只给 PID+NAME）时不要把它塞进算术表达式。
+  case "$et" in *[!0-9:-]*) echo -1; return ;; esac
   days=0
   case "$et" in
     *-*) days=${et%%-*}; et=${et#*-};;
@@ -177,8 +202,8 @@ ensure_gesture() {
 ensure_card() {
   alive || return 0
   in_boot_guard && return 0
-  # 全关后 App 仍有主进程和手势服务，但仪表卡片不能存在；flag=0 时直接跳过，
-  # 否则每轮巡检都会把空 CardActivity 反复拉起来。
+  # 全关后 App 仍有主进程和手势服务，但仪表卡片不能存在；flag=0 时
+  # 连空 Activity 都不拉。文件不存在时保持旧行为（兼容升级瞬间）。
   [ "$(cat "$CARD_FLAG" 2>/dev/null)" = "0" ] && return 0
   # 与 Card.CHECK_WIN 同一口径：只数窗口行，避免 dumpsys 其它段落提到类名造成误判
   n=$(dumpsys window windows 2>/dev/null | grep "Window #" | grep -c "cluster.ui.CardActivity")

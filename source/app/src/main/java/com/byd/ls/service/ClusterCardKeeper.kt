@@ -255,12 +255,4 @@ object ClusterCardKeeper {
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
         return pm.isInteractive
     }
-
-    /** 单测用：重置节流与计数 */
-    internal fun resetForTest() {
-        retryHandler.removeCallbacksAndMessages(null)
-        readyRetries = 0
-        missCount = 0
-        lastMediaFix = 0L
-    }
 }

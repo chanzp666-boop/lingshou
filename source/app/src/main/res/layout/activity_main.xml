@@ -422,6 +422,50 @@
                         android:textColor="@color/text_primary" />
                 </LinearLayout>
             </LinearLayout>
+
+            <LinearLayout style="@style/Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/CardTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="熄火功能保活" />
+
+                        <TextView
+                            android:id="@+id/tv_acc_keepalive_hint"
+                            style="@style/CardHint"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="熄火后保持车机网络与后台服务在线，停放耗电会增加" />
+                    </LinearLayout>
+
+                    <Switch
+                        android:id="@+id/switch_acc_keepalive"
+                        android:layout_width="wrap_content"
+                        android:layout_height="@dimen/touch_min"
+                        android:layout_marginStart="20dp"
+                        android:minWidth="96dp"
+                        android:scaleX="1.4"
+                        android:scaleY="1.4"
+                        android:thumbTextPadding="16dp"
+                        android:textColor="@color/text_primary" />
+                </LinearLayout>
+            </LinearLayout>
         </LinearLayout>
 
         <!-- ================= 右列 ================= -->
@@ -457,7 +501,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="@dimen/btn_big"
                     android:layout_marginTop="20dp"
-                    android:text="一键启动 / 修复（推荐）" />
+                    android:text="一键获取ADB" />
 
                 <TextView
                     android:id="@+id/tv_grant_result"
@@ -469,7 +513,50 @@
                     android:textColor="@color/text_secondary"
                     android:textIsSelectable="true"
                     android:textSize="15sp"
-                    android:text="尚未执行操作" />
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- ========== 打开 ADB 调试（原生入口，只开页面不点开关） ========== -->
+            <LinearLayout
+                android:id="@+id/card_adb_entry"
+                style="@style/Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/CardTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="打开 ADB 调试" />
+
+                <TextView
+                    android:id="@+id/tv_adb_entry_state"
+                    style="@style/CardHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="端口 5555：检测中…" />
+
+                <Button
+                    android:id="@+id/btn_adb_entry"
+                    style="@style/LsButtonPrimary"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/btn_big"
+                    android:layout_marginTop="20dp"
+                    android:text="一键打开 ADB 调试" />
+
+                <TextView
+                    android:id="@+id/tv_adb_entry_result"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:fontFamily="monospace"
+                    android:lineSpacingExtra="4dp"
+                    android:textColor="@color/text_secondary"
+                    android:textIsSelectable="true"
+                    android:textSize="15sp"
+                    android:visibility="gone" />
             </LinearLayout>
 
             <!-- ========== 仪表卡片（display 1 自绘，合并自仪表助理） ========== -->
@@ -644,8 +731,55 @@
                     android:text="最近执行命令：—" />
             </LinearLayout>
 
-            <!-- ========== 日志 + 远程调试（同一张卡） ========== -->
+            <!-- ========== 自动点击弹窗（手势页右列底部） ========== -->
             <LinearLayout style="@style/Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/CardTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="自动点击弹窗" />
+
+                        <TextView
+                            android:id="@+id/tv_auto_confirm_hint"
+                            style="@style/CardHint"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="自动点掉开机「智能领航」提示与导航推送弹窗的「确定」；关闭后停止点击并关掉所有探测" />
+                    </LinearLayout>
+
+                    <Switch
+                        android:id="@+id/switch_auto_confirm"
+                        android:layout_width="wrap_content"
+                        android:layout_height="@dimen/touch_min"
+                        android:layout_marginStart="20dp"
+                        android:minWidth="96dp"
+                        android:scaleX="1.4"
+                        android:scaleY="1.4"
+                        android:thumbTextPadding="16dp"
+                        android:textColor="@color/text_primary" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- ========== 维护卡：日志 / 压制小迪 / BYD 日志 ========== -->
+            <LinearLayout
+                android:id="@+id/card_maintenance"
+                style="@style/Card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
@@ -686,7 +820,7 @@
                         android:scaleY="1.2" />
                 </LinearLayout>
 
-                <!-- ========== 远程调试（默认关闭，需要时手动开） ========== -->
+                <!-- ========== 压制小迪（默认关闭，开机/亮屏保持） ========== -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -704,18 +838,19 @@
                             style="@style/CardTitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="远程调试" />
+                            android:text="@string/xiaodi_suppress_title" />
 
                         <TextView
+                            android:id="@+id/tv_suppress_xiaodi_hint"
                             style="@style/CardHint"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:text="默认关闭。开启后车机主动连接远程调试台；排查完建议关回去，减少后台连接" />
+                            android:text="@string/xiaodi_suppress_hint_default" />
                     </LinearLayout>
 
                     <Switch
-                        android:id="@+id/switch_remote"
+                        android:id="@+id/switch_suppress_xiaodi"
                         android:layout_width="wrap_content"
                         android:layout_height="@dimen/touch_min"
                         android:layout_marginStart="20dp"
@@ -723,9 +858,8 @@
                         android:scaleY="1.2" />
                 </LinearLayout>
 
-                <!-- BYD 诊断日志开关；包不存在时由 MainActivity 整行 GONE -->
+                <!-- BYD 诊断日志开关 -->
                 <LinearLayout
-                    android:id="@+id/row_byd_log"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
@@ -742,14 +876,15 @@
                             style="@style/CardTitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="禁用 BYD 诊断日志" />
+                            android:text="@string/byd_log_title" />
 
                         <TextView
+                            android:id="@+id/tv_byd_log_hint"
                             style="@style/CardHint"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:text="默认关闭。打开后压制 BYD SDK 的 CAN 事件日志 tag（运行时 + persist），logd 写入大幅下降；需要用 4S 诊断导日志时关回即可恢复。" />
+                            android:text="@string/byd_log_hint_default" />
                     </LinearLayout>
 
                     <Switch

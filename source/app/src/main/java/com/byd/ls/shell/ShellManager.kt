@@ -31,6 +31,9 @@ object ShellManager {
 
     private const val TAG = "ShellManager"
 
+    /** [execPrivileged] 在无特权通道时返回的 stdout 标记（调用方不会拿到任何命令输出） */
+    const val NO_PRIVILEGED = "__NO_PRIVILEGED__"
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
 
@@ -277,13 +280,29 @@ object ShellManager {
     private val execLock = kotlinx.coroutines.sync.Mutex()
 
     /** 执行一条命令。失败会自动重探一次，容忍 adbd 重启的窗口期 */
-    suspend fun exec(ctx: Context, cmd: String, timeoutMs: Long = 8_000L, bestEffort: Boolean = false): ShellOutput =
-        execLock.withLock { execSerial(ctx, cmd, timeoutMs, bestEffort) }
+    suspend fun exec(ctx: Context, cmd: String, timeoutMs: Long = 8_000L, bestEffort: Boolean = false,
+                     bypassCooldown: Boolean = false): ShellOutput =
+        execLock.withLock { execSerial(ctx, cmd, timeoutMs, bestEffort, bypassCooldown) }
 
-    private suspend fun execSerial(ctx: Context, cmd: String, timeoutMs: Long, bestEffort: Boolean): ShellOutput {
+    /**
+     * 特权执行（保活路径专用）：只走 adblib（uid2000）；当前通道是 LocalChannel 时
+     * 直接返回 `NO_PRIVILEGED` 失败，**绝不降级**执行 —— app uid 调 wakeUp/压背光只会被
+     * DEVICE_POWER 拒，静默降级等于白跑。
+     * 注意：exitCode 只反映 adbd shell 的退出码，`service call` 的异常栈也写在 stdout 里，
+     * 调用方要自己检查 stdout。
+     */
+    suspend fun execPrivileged(ctx: Context, cmd: String, timeoutMs: Long = 3_000L): ShellOutput =
+        execLock.withLock { execSerial(ctx, cmd, timeoutMs, bestEffort = true, requirePrivileged = true) }
+
+    private suspend fun execSerial(ctx: Context, cmd: String, timeoutMs: Long, bestEffort: Boolean,
+                                   bypassCooldown: Boolean = false, requirePrivileged: Boolean = false): ShellOutput {
         // adblib 挂起后 isReady() 仍为 true，不探活会拿一条已死的 socket 去跑命令，白等一个超时
         keepAliveIfNeeded()
         val ch = channel(ctx)
+        if (requirePrivileged && !ch.isPrivileged()) {
+            LsLog.w(TAG, "特权执行被拒绝：当前通道 ${ch.displayName} 非特权，不降级")
+            return ShellOutput(NO_PRIVILEGED, -1)
+        }
         // 硬超时：adblib 的 exec 在 adbd 槽位被占死时会永久阻塞，
         // 而它一卡住就同时持有通道与互斥，RPC（连 ping）都进不来（真车 17:3x 实测）。
         val first = kotlinx.coroutines.withTimeoutOrNull(timeoutMs + 3_000L) {
@@ -308,7 +327,7 @@ object ShellManager {
         // （ls.log 实测，见 docs/03 §7 遗留问题）。5s 内只允许一次重探，其余直接失败返回，
         // 交给采样自己的 5s 退避；下一次 exec 若缓存已清会自然重建。
         val now = System.currentTimeMillis()
-        if (now - lastAutoReprobeAt < AUTO_REPROBE_MIN_GAP_MS) {
+        if (!bypassCooldown && now - lastAutoReprobeAt < AUTO_REPROBE_MIN_GAP_MS) {
             // 1.4.120：这条是「重探冷却」而不是通道真的坏了，改成 I 级并换措辞 ——
             // 原来用 W「通道执行失败」把它和真实故障混在一起，复验断言也跟着误判（1 次真实失败刷出几十条）。
             LsLog.i(TAG, "重探冷却中（跳过本次）: " + cmd.take(50))
@@ -317,7 +336,7 @@ object ShellManager {
         lastAutoReprobeAt = now
         runCatching { safeClose(ch) }
         cached = null
-        LsLog.w(TAG, "通道 ${ch.displayName} 执行失败，已关闭并重探后重试一次")
+        LsLog.w(TAG, "通道 ${ch.displayName} 执行失败，已关闭并重探后重试一次: " + cmd.take(60))
         val ch2 = reprobe(ctx)
         return ch2.exec(cmd, timeoutMs, bestEffort)
     }
@@ -399,15 +418,15 @@ object ShellManager {
         return when {
             isPrivileged() -> "shell 通道就绪，可以执行一键激活。"
             adbAuthState() == AdbAuthState.WAITING_USER ->
-                "公钥已发到车机，请立刻看车机屏幕点「允许」；点完回本页按「一键启动 / 修复」确认。"
+                "公钥已发到车机，请立刻看车机屏幕点「允许」；点完回「设置」页按「一键获取ADB」确认。"
             adbAuthState() == AdbAuthState.UNAUTHORIZED ->
-                "端口已连通，但车机没有信任内置密钥。请点「一键启动 / 修复」并留意车机屏幕弹窗。"
+                "端口已连通，但车机没有信任内置密钥。请点「一键获取ADB」并留意车机屏幕弹窗。"
             adbAuthState() == AdbAuthState.CONNECT_TIMEOUT ->
                 "内置 ADB 探测超时（${currentAdbEndpoint()} 没回包），端口是否监听未知。" +
                     "仍不行再确认开发者选项里的 USB 调试已开启。"
             adbAuthState() == AdbAuthState.PORT_CLOSED ->
-                "127.0.0.1:5555 端口未监听。请先在车机开发者选项开启 USB 调试；" +
-                    "或点「打开车机 ADB 设置」自动点开开关。"
+                "127.0.0.1:5555 端口未监听。请点右侧「打开 ADB 调试」进入车机页面开无线 ADB；" +
+                    "或到车机开发者选项开启 USB 调试。"
             else ->
                 "正在探测本地 ADB（127.0.0.1:5555）。采用内置 adblib 通道，不需要安装任何外部 App。"
         }

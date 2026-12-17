@@ -102,17 +102,22 @@ object AdbKeepAlive {
         if (!due()) return channel.isReady()
         lastProbeAt = System.currentTimeMillis()
 
-        if (channel.probe()) {
+        // 1.5.6.1：空闲回收（reapIfIdle）后 conn==null 是正常态，此时 probe() 必然失败。
+        // 原来是先 probe → 打 W「探活失败，开始重建」→ 白等 2s 才去 connect，每次空闲 15s 后
+        // 的第一条命令都要多等 2 秒 + 一条假告警。没连接时直接走重建：不告警、不等。
+        val hadConn = channel.hasConnection()
+        if (hadConn && channel.probe()) {
             lastResult = true
             touch()
             return true
         }
 
-        LsLog.w(TAG, "adblib 探活失败，开始重建（最多 " + MAX_REBUILD_PER_ROUND + " 次）")
+        if (hadConn) LsLog.w(TAG, "adblib 探活失败，开始重建（最多 " + MAX_REBUILD_PER_ROUND + " 次）")
         var attempt = 0
         while (attempt < MAX_REBUILD_PER_ROUND) {
             attempt++
-            kotlinx.coroutines.delay(RETRY_DELAY_MS)
+            // 真探活失败（及后续重试）保持原节奏等 2s；空闲回收后的首次直连不等
+            if (hadConn || attempt > 1) kotlinx.coroutines.delay(RETRY_DELAY_MS)
             if (rebuild() && channel.probe()) {
                 LsLog.i(TAG, "adblib 第 " + attempt + " 次重建成功")
                 onConnected()
