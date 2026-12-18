@@ -1,17 +1,24 @@
 # 源码快照说明
 
-本目录是 **灵手 1.5.6.2 公开版（versionCode 2699 / versionName 1.5.6.2）** 的源码快照，
+本目录是 **灵手 1.5.9 公开版（versionCode 2702 / versionName 1.5.9）** 的源码快照，
 包名 `com.byd.ls`，使用独立 release 签名。
 
 ## 与发布包的关系
 
-- 根目录 `apk/lingshou-1.5.6.2.apk` 由本源码构建；SHA256 见 `apk/SHA256SUMS.txt`。
+- 根目录 `apk/lingshou-1.5.9.apk` 由本源码构建；SHA256 见 `apk/SHA256SUMS.txt`。
 - 源码使用独立公开 release 证书签名；证书与私钥不在仓库内。
-- 同一公开签名可直接升级；已装 1.5.4.46 及更早公开版可直接升级。
+- 同一公开签名可直接升级；已装 1.5.8 / 2701 及更早公开版可直接升级。
 
 ## 本版内容
 
-新增与更新：
+1.5.9 新增与更新：
+
+- `GesturePrefs.kt`、`FeatureGate.java`、`MainActivity.kt`：仪表页油耗卡 + 胎压卡合并为「车辆信息卡片」，新增总开关；综合油耗/本次油耗/本次电耗/胎压/状态文字独立开关。
+- `CardActivity.java`、`VehicleData.java`、`FidCatalog.kt`、`FidDirect.kt`：状态行接入回收强度「回收标准 / 回收较大」，三路 FID 候选取首个有效值；回收值变化触发静态层重建。
+- `AccKeepAlive.kt`：熄火保活改为自适应唤醒（20s→60s→120s 退避、网络恢复拉活、Tailscale `tun0` 可选等待），去掉强制 Wi-Fi/定位。
+- `activity_main.xml`：设置页「熄火保活」标题、提示文案与开关对齐/裁切修复。
+
+1.5.8 及更早保留：
 
 - `app/src/main/java/com/byd/ls/ProcessIdentity.kt`：运行时主进程 `com.byd.ls`，`applicationInfo.processName=com.byd.autovideo` 仅用于白名单；
 - `app/src/main/java/com/byd/ls/service/AccKeepAlive.kt`、`PopupAutoConfirm.kt`：熄火保活与自动点击弹窗；
