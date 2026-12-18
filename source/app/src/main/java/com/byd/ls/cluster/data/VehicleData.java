@@ -28,8 +28,70 @@ public class VehicleData {
     private static volatile boolean busy = false;
     private static volatile long lastApiLogAt = 0L;
     private static volatile long lastFidLogAt = 0L;
+    private static volatile long lastStatsAt = 0L;
 
     private static volatile long busySince = 0L;
+
+    /**
+     * 1.5.7：卡片静止态重绘门控。只在界面真正显示的字段变化时递增；
+     * CardView 的 tick 比较版本，没变就不整屏 invalidate。
+     */
+    private static final java.util.concurrent.atomic.AtomicLong REV =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+
+    /** 常驻单线程，替代每次 refresh 新建 Thread（原约每 1.4s 一次临时线程）。 */
+    private static final java.util.concurrent.ExecutorService WORKER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+                @Override public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "LsVehRefresh");
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
+
+    public static long revision() { return REV.get(); }
+    private static void bumpRevision() { REV.incrementAndGet(); }
+
+    /** 与 CardView 的 live() 同口径：<=0 都显示 "--"，归为同一显示值。 */
+    private static int liveCode(double v) { return v > 0 ? (int) v : -1; }
+
+    /** 与 CardView 的 fmtRate() 同口径：NaN/负值显示 "--"，其余保留 1 位小数。 */
+    private static long rateCode(double v) {
+        if (Double.isNaN(v) || v < 0) return Long.MIN_VALUE;
+        return Math.round(v * 10.0);
+    }
+
+    /** 当前会显示到卡片上的字段指纹；任何一项变化才需要重绘。 */
+    private static long displaySignature() {
+        long h = 17;
+        int[] p = pressure;
+        h = 31 * h + liveCode(p[0]); h = 31 * h + liveCode(p[1]);
+        h = 31 * h + liveCode(p[2]); h = 31 * h + liveCode(p[3]);
+        h = 31 * h + rateCode(elecPHM);
+        h = 31 * h + rateCode(fuelPHM);
+        h = 31 * h + rateCode(totalPHM);
+        h = 31 * h + rateCode(nElecPHM);
+        h = 31 * h + rateCode(nFuelLast);
+        h = 31 * h + liveCode(nRange);
+        h = 31 * h + liveCode(nSoc);
+        h = 31 * h + liveCode(nCellMaxV * 10.0);
+        h = 31 * h + liveCode(nCellMinV * 10.0);
+        h = 31 * h + liveCode(nCellTempMax);
+        h = 31 * h + liveCode(nCellTempMin);
+        h = 31 * h + liveCode(nHvVolt);
+        h = 31 * h + liveCode(nInsulation);
+        h = 31 * h + liveCode(nInsideTemp * 10.0);
+        h = 31 * h + liveCode(nExteriorTemp * 10.0);
+        h = 31 * h + liveCode(nChargeGun);
+        h = 31 * h + liveCode(nSocSave);
+        h = 31 * h + liveCode(nSuspension);
+        h = 31 * h + liveCode(nTyreLF); h = 31 * h + liveCode(nTyreRF);
+        h = 31 * h + liveCode(nTyreLB); h = 31 * h + liveCode(nTyreRB);
+        h = 31 * h + liveCode(nTyreTempLF); h = 31 * h + liveCode(nTyreTempRF);
+        h = 31 * h + liveCode(nTyreTempLB); h = 31 * h + liveCode(nTyreTempRB);
+        h = 31 * h + (statSource == null ? 0 : statSource.hashCode());
+        return h;
+    }
 
     public static void refresh(final android.content.Context ctx) {
         // 1.5.3beta2：油耗/胎压全关时，连 800ms 的取数节拍都不再进入。
@@ -46,8 +108,9 @@ public class VehicleData {
         lastTry = now;
         busy = true;
         busySince = now;
-        new Thread(new Runnable() {
+        WORKER.execute(new Runnable() {
             @Override public void run() {
+                long sigBefore = displaySignature();
                 try {
                     if (FeatureGate.tyre()) {
                         // 胎压：迪加优先；5s 无完整返回才允许原生 FID/映射表；迪加锁死后不再读映射。
@@ -73,7 +136,15 @@ public class VehicleData {
                         ClusterDebug.e("CLUSTERLAB", "fid FAIL " + t);
                     }
 
-                    if (FeatureGate.fuel()) pollStats(ctx);
+                    if (FeatureGate.fuel()) {
+                        // 1.5.7：油耗/电耗直读由原来的约 1.4s 一次（随 700ms tick+800ms 节流）
+                        // 对齐到 3s，接近车机自身更新节拍，减少无谓 binder。
+                        long nowS = android.os.SystemClock.elapsedRealtime();
+                        if (nowS - lastStatsAt >= 3000L) {
+                            lastStatsAt = nowS;
+                            pollStats(ctx);
+                        }
+                    }
                     // 电耗也走累计口径，不再混用迪加的行程值
                     ok = true;
                     long nowApi = System.currentTimeMillis();
@@ -89,10 +160,11 @@ public class VehicleData {
                     lastError = String.valueOf(t);
                     ClusterDebug.e("CLUSTERLAB", "api FAIL " + t);
                 } finally {
+                    if (displaySignature() != sigBefore) bumpRevision();
                     busy = false;
                 }
             }
-        }).start();
+        });
     }
 
     /**
@@ -126,7 +198,10 @@ public class VehicleData {
             changed = true;
         }
         Runnable r = adasInvalidator;
-        if (changed && r != null) r.run();
+        if (changed) {
+            bumpRevision();
+            if (r != null) r.run();
+        }
     }
 
     /** 1.4.164：ADAS 快通道值变化时通知卡片重绘，别等 700 ms 的 tick。 */
@@ -579,7 +654,9 @@ public class VehicleData {
     }
 
     public static void onNativeEvent(int ev, double raw, double dval) {
+        long sig = displaySignature();
         applyEvent(ev, raw, dval);
+        if (displaySignature() != sig) bumpRevision();
         nativeOk = !Double.isNaN(nMileage) && nMileage > 0;
         // 1.4.116：实时回调也写快照（30s 节流在 saveSnapshot 内）。这是"1.4.114 遗留的胎压显示 bug"的修复：
         // 原来只有"读日志文件"那条路径才写快照 → 快照可能落后几分钟（实车 247 卡住，内存已是 242/245），

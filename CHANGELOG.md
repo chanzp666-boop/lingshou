@@ -2,6 +2,16 @@
 
 > 按版本看「做了什么 / 遇到什么坑 / 怎么收口」，见 [`VERSION_HISTORY.md`](VERSION_HISTORY.md)；本文件保留完整发布记录。
 
+## 1.5.7（versionCode 2700，2026-12-18）
+
+- **版本**：`versionCode 2700` / `versionName 1.5.7`；包名 `com.byd.ls`，独立公开 release 签名。公开 code 2700 保证已装 1.5.6.2 / 2699 及更早公开版可直接覆盖升级。
+- **性能**：卡片静止态仅在显示数据变化时重绘；息屏/不可见暂停刷新与重绘；车辆数据刷新改常驻单线程，油耗/电耗直读节流到 3 秒；FID 仅轮询 20 个显示字段并跳过不可见期整表读取；看门狗热循环改内建读取，日志/手势/卡片巡检降频；样式写入串行化。
+- **歌词排版**：大窗当前句完整折行显示，上下句仅保留完整句块，当前句超高自动缩小字号。
+- **稳定性修复**：helper 导航拉起/退出清理 `logcat` 并等待后台进程完成启动；熄火保活入口竞态修复与背光巡检 20s；pid cmdline 读取优化；分块写文件增加字节数/sha256 校验与原子替换；清理死代码。
+- **构建/验证**：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**193 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；APK 1,631,971 B，sha256 `171e169baf6f3d2973ab08b8bc2f350765b512a06c098823e87df85fd339b22d`；公开证书 SHA-256 校验与旧公开包一致；aapt2 静态核对 `versionCode=2700`、`versionName=1.5.7`、主进程 `com.byd.autovideo`。
+- **未装车说明**：本轮仅单测 + lint + aapt2 静态核对，不装车；实车使用需自行确认 ADB 授权与权限行为。
+- **产物**：`apk/lingshou-1.5.7.apk`；历史 `v1.5.6.2`、`v1.5.4.46`、`v1.5.4.6`、`v1.5.3` 的 tag、Release 与 APK 保留。
+
 ## 1.5.6.2（versionCode 2699，2026-12-17）
 
 - **版本**：`versionCode 2699` / `versionName 1.5.6.2`；包名 `com.byd.ls`，独立公开 release 签名。公开 code 2699 保证已装 `1.5.4.46` / 2698 及更早公开版可直接覆盖升级。

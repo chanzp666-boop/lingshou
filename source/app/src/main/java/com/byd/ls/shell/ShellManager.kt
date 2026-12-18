@@ -117,14 +117,8 @@ object ShellManager {
     fun currentAdbEndpoint(): String = adbLibChannel().endpoint()
 
     /**
-     * 分块写文件：给命令本身就超长的场景用（base64 大脚本、dex 之类）。
-     *
-     * adb 的 OPEN 帧载荷受 adbd 的 maxdata 限制（本机实测 4096 字节）。把整段 base64
-     * 塞进一条 echo 加 base64 的命令里时，OPEN 的 service 串直接超限，adbd 回 CLSE，
-     * lib 抛 Stream open actively rejected by remote peer。
-     * 实测：OPEN 载荷 100/1000/4000 字节都能过，8000 字节直接超时。
-     *
-     * 做法：切分成不超过 CHUNK_SIZE 的分片，先清空目标文件，再逐片 append，最后 chmod。
+     * 分块写文件：base64 分片 → cat 拼接 → 字节数/sha256 校验 → 原子替换。
+     * 公共实现见 [ChunkedFileWriter]，这里绑定 ShellManager 通道与全局串行锁。
      */
     suspend fun writeFileChunked(
         ctx: Context,
@@ -132,126 +126,32 @@ object ShellManager {
         targetPath: String,
         chunk: Int = CHUNK_SIZE,
         mode: String = "755"
-    ): ShellOutput {
-        val bytes = content.toByteArray()
-        val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-        // 先写临时文件，全部成功后再 mv 覆盖目标：
-        // 中途失败时目标文件还是上一版完整内容，不会留下半截二进制（helper dex 被写坏过）。
-        // 带 pid 后缀：主进程与 :guard 是独立进程，各自 Mutex 互不可见，共用同一个 tmp 会互删分片。
-        val tmp = "$targetPath.tmp." + android.os.Process.myPid()
+    ): ShellOutput = ChunkedFileWriter.writeBytes(
+        bytes = content.toByteArray(),
+        targetPath = targetPath,
+        mode = mode,
+        tag = TAG,
+        chunkSize = chunk,
+        logChunks = true,
+        exec = { cmd, timeoutMs -> exec(ctx, cmd, timeoutMs) }
+    )
 
-        // 与 [writeBinaryChunked] 同一套策略：每片独立文件 + 最后 cat 拼接，
-        // 绝不使用 >> 追加（adblib 的 stream 竞态会让同一条命令被执行两次，追加就重复）。
-        val part = "$tmp.part"
-        // 1.4.108：连**别的 pid** 留下的旧分片一起清。现场事故：上次写入中断留下 .part.NNNN，
-        // 重写时被拼进目标（期望 9095 实际 9863），看门狗脚本一直是坏的、实例起不来。
-        exec(ctx, "rm -f '$targetPath'.tmp* '$part'.* '$tmp'", 6_000L)
-        var off = 0
-        var idx = 0
-        while (off < b64.length) {
-            val end = minOf(off + chunk, b64.length)
-            // 零填充序号：toybox 的 ls 没有 -v，靠字典序排序就必须等宽（part.010 > part.002）
-            val name = part + "." + idx.toString().padStart(4, '0')
-            // 必须用字符串拼接；写成模板 $piece 会变成字面量 piece，写出乱码
-            val cmd = "printf '%s' '" + b64.substring(off, end) + "' | base64 -d > '$name'"
-            val r = exec(ctx, cmd, 10_000L)
-            LsLog.i(TAG, "分片 $idx -> exit=${r.exitCode} out=${r.stdout.take(80).replace("\n", "⏎")}")
-            if (!r.success) {
-                exec(ctx, "rm -f '$part'.*", 4_000L)
-                return r
-            }
-            off = end
-            idx++
-        }
-        // 拼接：**一条 cat 一条 exec**，不发复合语句（for/do/done）。
-        // adblib 的 service 串里带 shell 语法结构时真车上会静默不执行（exit=0 但什么也没做），
-        // 现场表现就是"分片都写好了，cat 却拼不出文件"。简单命令最稳。
-        val names = (0 until idx).joinToString(" ") { i -> "'" + part + "." + i.toString().padStart(4, '0') + "'" }
-        val cat = exec(ctx, "cat " + names + " > '$tmp'", 15_000L)
-        if (!cat.success) {
-            exec(ctx, "rm -f '$part'.* '$tmp'", 4_000L)
-            LsLog.w(TAG, "分片拼接失败：" + cat.stdout.take(160))
-            return cat
-        }
-        exec(ctx, "rm -f '$part'.*", 4_000L)
-        // 校验：字节数必须与源内容一致，否则宁可失败也不落地一个坏文件
-        val want = content.toByteArray().size
-        val sizeOut = exec(ctx, "wc -c < '$tmp'", 5_000L)
-        val got = sizeOut.stdout.trim().toIntOrNull()
-        if (got != want) {
-            exec(ctx, "rm -f '$tmp'", 4_000L)
-            return ShellOutput("分块写校验失败：期望 $want 字节，实际 ${got ?: "读取失败（${sizeOut.stdout.trim()}）"}", -1)
-        }
-        val mv = exec(ctx, "chmod $mode '$tmp' && mv -f '$tmp' '$targetPath'", 5_000L)
-        return mv
-    }
-
-    /**
-     * 二进制版本的分块写（dex / 图片 / 任何非文本内容）。
-     *
-     * 为什么不直接复用 [writeFileChunked]：那条走的是 `content.toByteArray()`，
-     * 传入 String 时二进制早已被 UTF-8 编码破坏（helper dex 就这么坏过一次）。
-     * 这里直接对原始 ByteArray 做 base64，字节完全原样。
-     */
+    /** 二进制版本的分块写（dex / 图片 / 任何非文本内容），避免 String 的 UTF-8 重编码。 */
     suspend fun writeBinaryChunked(
         ctx: Context,
         bytes: ByteArray,
         targetPath: String,
         chunk: Int = CHUNK_SIZE,
         mode: String = "644"
-    ): ShellOutput {
-        val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-        // 每次调用用**独立临时目录**：主进程与 :guard 都是独立进程，
-        // 各自的 Mutex 拦不住对方。共用一个 "$targetPath.tmp.part" 时两边会互相删对方的
-        // 分片（现场日志：两个 pid 同时写 part.0..13，然后 cat 报 part.0002 不存在）。
-        // 用 pid 后缀隔离，各写各的，最后 mv 覆盖目标（mv 是原子的，谁后到算谁）。
-        val tmp = "$targetPath.tmp." + android.os.Process.myPid()
-        // 【为什么不用 >> 追加】
-        // adblib 下每条 exec 的 stream 存在 CLSE/OKAY 竞态，同一条命令可能被执行两次
-        // （现场：追加型写入把 5364 字节写成 8436 / 7284 / 3060 这种"多出若干片"的长度）。
-        // 改成每片写**独立文件**（> 覆盖，天然幂等：重复执行最多覆盖同内容），
-        // 最后用 cat 按序号拼接。这样即使某片被跑两次，结果也不会重复。
-        val part = "$tmp.part"
-        exec(ctx, "rm -f '$part'.* '$tmp'", 6_000L)
-        var off = 0
-        var idx = 0
-        while (off < b64.length) {
-            val end = minOf(off + chunk, b64.length)
-            // 零填充序号：toybox 的 ls 没有 -v，靠字典序排序就必须等宽（part.010 > part.002）
-            val name = part + "." + idx.toString().padStart(4, '0')
-            // printf '%s' 而不是 echo：echo 在部分 toybox 上会把 -n/-e 当选项吃掉字符
-            val cmd = "printf '%s' '" + b64.substring(off, end) + "' | base64 -d > '$name'"
-            val r = exec(ctx, cmd, 10_000L)
-            LsLog.i(TAG, "分片 $idx -> exit=${r.exitCode} out=${r.stdout.take(80).replace("\n", "⏎")}")
-            if (!r.success) {
-                exec(ctx, "rm -f '$part'.*", 4_000L)
-                return r
-            }
-            off = end
-            idx++
-        }
-        // 拼接：一条 cat 一条 exec，绝不发 for/do/done 这类复合语句。
-        // adblib 的 service 串里带 shell 控制结构时真车上会静默不执行（exit=0 但什么都没发生），
-        // 现场表现就是"14 个分片都写好了，cat 却拼不出文件"。简单命令最稳。
-        exec(ctx, "rm -f '$tmp'", 5_000L)
-        // 1.4.108：一条 cat（> 截断）替代逐片 >> 追加，避免 adblib 重复执行把分片写两遍
-        val names = (0 until idx).joinToString(" ") { i -> "'" + part + "." + i.toString().padStart(4, '0') + "'" }
-        val cr = exec(ctx, "cat " + names + " > '$tmp'", 15_000L)
-        if (!cr.success) {
-            exec(ctx, "rm -f '$part'.* '$tmp'", 4_000L)
-            LsLog.w(TAG, "分片拼接失败：" + cr.stdout.take(160))
-            return cr
-        }
-        exec(ctx, "rm -f '$part'.*", 4_000L)
-
-        val sizeOut = exec(ctx, "wc -c < '$tmp'", 5_000L)
-        val got = sizeOut.stdout.trim().toIntOrNull()
-        if (got != bytes.size) {
-            exec(ctx, "rm -f '$tmp'", 4_000L)
-            return ShellOutput("分块写校验失败：期望 ${bytes.size} 字节，实际 ${got ?: sizeOut.stdout.trim()}", -1)
-        }
-        return exec(ctx, "chmod $mode '$tmp' && mv -f '$tmp' '$targetPath'", 5_000L)
-    }
+    ): ShellOutput = ChunkedFileWriter.writeBytes(
+        bytes = bytes,
+        targetPath = targetPath,
+        mode = mode,
+        tag = TAG,
+        chunkSize = chunk,
+        logChunks = true,
+        exec = { cmd, timeoutMs -> exec(ctx, cmd, timeoutMs) }
+    )
 
     /**
      * 分块大小。

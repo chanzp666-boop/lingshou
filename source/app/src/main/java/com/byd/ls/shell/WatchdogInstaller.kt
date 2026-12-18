@@ -113,10 +113,8 @@ object WatchdogInstaller {
         // 写分片是十几次独立 exec，与 NavProbe 每秒的 screencap 抢同一条 adblib 通道，
         // 现场出现过 adbd 直接拒绝新 stream（"Stream open actively rejected by remote peer"）。
         // 单次失败不代表脚本坏了，探活一次再重试，最多 3 轮。
-        // 1.4.108：写入前先清掉**任意 pid** 留下的旧分片。
-        // 事故链：上次写入中断留下 .part.NNNN → 本次拼接混入旧内容 → 期望 9095 实际 9863
-        // → 看门狗脚本一直是坏的 → 实例起不来 → 熄火唤醒后无人硬恢复。
-        ShellManager.exec(app, "rm -f " + REMOTE + ".tmp* " + BOOT_SH + ".tmp*", 5_000L)
+        // 分片临时路径带 pid，公共写入核心只清本 pid 分片；不再跨 pid 删 *.tmp*，
+        // 避免误删另一进程（如主进程与 :guard）正在写的分片。
         var w: ShellOutput? = null
         for (attempt in 1..3) {
             w = ShellManager.writeFileChunked(app, script, REMOTE, mode = "755")

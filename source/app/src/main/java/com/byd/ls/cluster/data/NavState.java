@@ -213,6 +213,17 @@ public final class NavState {
         return dashCard || navigating;
     }
 
+    /**
+     * 1.5.7：卡片静止不再重绘时，由 CardView.tick 每秒调用一次保活，
+     * 保证可见且亮屏期间轮询和 ls-nav 不会因 lastUiAt 过期退出。
+     * 只续命，不读覆盖文件、不重绘。
+     */
+    public static void keepCardAlive() {
+        if (!demandOn || detectOff) return;
+        lastUiAt = android.os.SystemClock.elapsedRealtime();
+        startPoller();
+    }
+
     /** 1.5.3beta2：音乐卡片是否在要导航识别；由 CardActivity/FeatureGate 下发。 */
     private static volatile boolean demandOn = false;
     private static volatile boolean detectOff = true;

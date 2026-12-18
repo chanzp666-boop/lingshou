@@ -41,7 +41,6 @@ object ClusterProjection {
     private const val TAG = "LsProjection"
 
     const val SERVICE = "AutoContainer"
-    const val DESCRIPTOR = "android.os.IAutoContainer"
 
     /** IAutoContainer.sendInfo(int type, int infoInt, String str) 的 transact 号 */
     const val TX_SEND_INFO = 2

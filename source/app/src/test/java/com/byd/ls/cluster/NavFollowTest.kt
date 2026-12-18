@@ -55,8 +55,14 @@ class NavFollowTest {
         assertFalse(navState.contains("force(true, \"a11y-text\");"))
         assertFalse(navState.contains("NAV_TEXT"))
         assertTrue(a11y.contains("NavState.onNavWindow("))
-        assertTrue(a11y.contains("TYPE_WINDOW_CONTENT_CHANGED"))
-        assertTrue(a11y.contains("lastNavContentAt"))
+    }
+
+    /** 1.5.7 静态卡片不再重绘后，必须由可见态 tick 给导航轮询续命。 */
+    @Test
+    fun staticCardTickKeepsNavPollingAlive() {
+        val card = src("app/src/main/java/com/byd/ls/cluster/ui/CardActivity.java")
+        assertTrue(navState.contains("public static void keepCardAlive()"))
+        assertTrue(card.contains("if (FeatureGate.nav()) NavState.keepCardAlive();"))
     }
 
     /**

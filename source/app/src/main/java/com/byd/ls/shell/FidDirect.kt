@@ -1,6 +1,8 @@
 package com.byd.ls.shell
 
 import android.content.Context
+import android.os.PowerManager
+import com.byd.ls.cluster.ui.CardActivity
 import com.byd.ls.LsApp
 import com.byd.ls.cluster.FeatureGate
 import com.byd.ls.util.LsLog
@@ -144,6 +146,11 @@ object FidDirect {
     private fun pollOnce() {
         if (!FeatureGate.card() || !FeatureGate.vehicle()) return
         val ctx = appCtx ?: return
+        // 1.5.7：屏幕关闭或卡片窗口不可见（如熄火/息屏/切走仪表）时不再整表读 FID；
+        // LsFidPoll 仍按 POLL_MS 低频 sleep，恢复可见后下一轮自动恢复 3s 读取。
+        if (!CardActivity.hasWindow()) return
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm != null && !pm.isInteractive) return
         val prev = last
         if (prev != null && System.currentTimeMillis() - prev.at < CACHE_MS) return
         val text = runBlocking { fetchText(ctx) }.orEmpty()
@@ -176,18 +183,47 @@ object FidDirect {
         }
     }
 
-    /** 与 helper allSpec() 同一拼法；FidTable 已搬到 app 源集，两侧共用同一份。 */
-    private fun allSpec(): String {
+    /**
+     * 1.5.7：只轮询本进程实际消费的字段。全表 140 条里大部分是历史探测项，
+     * 每 3s 全读会为无效项逐个触发 txn5/7 回退，白占 LsFidPoll。
+     * 新增消费字段时必须同步加入 POLL_NAMES（发版前用日志 n=xx/20 复核）。
+     */
+    private val POLL_NAMES = setOf(
+        "soc", "socCharging", "socSaveMode",
+        "evRangeKm", "fuelRangeKm", "fuelConsumption",
+        "maxCellVoltage", "minCellVoltage", "maxBatTemp", "minBatTemp",
+        "hvVoltage", "insulationKohm", "chargeGunState",
+        "insideTemp", "exteriorTemp",
+        "tirePressFL", "tirePressFR", "tirePressRL", "tirePressRR",
+        "suspensionMode",
+    )
+
+    private val pollAddrKeys: Set<String> by lazy {
+        FidCatalog.all.asSequence()
+            .filter { it.name in POLL_NAMES }
+            .map { it.dev.toString() + ":" + it.fid }
+            .toSet()
+    }
+
+    /**
+     * 与 helper allSpec() 同一拼法；FidTable 已搬到 app 源集。
+     * 1.5.7：优先按 POLL_NAMES 过滤，仍保持 FidTable 的设备分组。
+     */
+    private val allSpecCache: String by lazy {
         val sb = StringBuilder()
         for (row in com.byd.ls.helper.FidTable.ALL) {
+            val dev = row[0]
+            val fids = (1 until row.size).map { row[it] }
+                .filter { (dev.toString() + ":" + it) in pollAddrKeys }
+            if (fids.isEmpty()) continue
             if (sb.isNotEmpty()) sb.append(';')
-            sb.append(row[0]).append(':')
-            for (i in 1 until row.size) {
-                if (i > 1) sb.append(',')
-                sb.append(row[i])
+            sb.append(dev).append(':')
+            fids.forEachIndexed { i, fid ->
+                if (i > 0) sb.append(',')
+                sb.append(fid)
             }
         }
-        return sb.toString()
+        sb.toString()
     }
 
     /**
@@ -201,7 +237,7 @@ object FidDirect {
      */
     private suspend fun fetchText(appCtx: Context): String? {
         val viaApp = try {
-            BydDirect.fidsTextApp(allSpec())
+            BydDirect.fidsTextApp(allSpecCache)
         } catch (t: Throwable) {
             LsLog.w(TAG, "app 域直读异常: " + t.message)
             null

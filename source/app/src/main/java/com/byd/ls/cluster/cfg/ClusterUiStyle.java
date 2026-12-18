@@ -43,12 +43,37 @@ public final class ClusterUiStyle {
     public static String key(String el, String prop) { return el + "." + prop; }
 
     /** 内存缓存：避免每次设置都 shell 读一遍文件（原来一次点击要往返 3 次 shell，很卡）。 */
-    private static Map<String, String> CACHE = null;
-    private static long cacheAt = 0L;
+    private static final Object CACHE_LOCK = new Object();
+    private static volatile Map<String, String> CACHE = null;
+
+    /** 所有样式写操作统一串行，避免并发改同一临时文件/写回顺序错乱。 */
+    private static final java.util.concurrent.ExecutorService WRITER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+                @Override public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "ls-style-write");
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
+
+    public static void enqueue(Runnable r) {
+        WRITER.execute(r);
+    }
+
+    /** 面板先乐观更新缓存，保证快速连点时下一次读取拿到最新值。 */
+    public static void previewSet(String el, String prop, String value) {
+        synchronized (CACHE_LOCK) {
+            if (CACHE != null) CACHE.put(el + "." + prop, value);
+        }
+    }
+
+    public static void invalidate() {
+        synchronized (CACHE_LOCK) { CACHE = null; }
+    }
 
     public static Map<String, String> load() {
-        if (CACHE != null) {
-            return new LinkedHashMap<String, String>(CACHE);
+        synchronized (CACHE_LOCK) {
+            if (CACHE != null) return new LinkedHashMap<String, String>(CACHE);
         }
         LinkedHashMap<String, String> m = new LinkedHashMap<String, String>();
         for (int i = 0; i < EL.length; i++) {
@@ -72,9 +97,10 @@ public final class ClusterUiStyle {
                 if (m.containsKey(k) && v.length() > 0) m.put(k, v);
             }
         }
-        CACHE = new LinkedHashMap<String, String>(m);
-        cacheAt = System.currentTimeMillis();
-        return m;
+        synchronized (CACHE_LOCK) {
+            if (CACHE == null) CACHE = new LinkedHashMap<String, String>(m);
+            return new LinkedHashMap<String, String>(CACHE);
+        }
     }
 
     public static String get(String el, String prop) { return load().get(el + "." + prop); }
@@ -92,9 +118,7 @@ public final class ClusterUiStyle {
         // 1.4.65：**一条命令只写一行**（原来 cat + 整表写回要两趟 shell，点击发卡、偶发无响应）。
         String key = el + "." + prop;
         String cmd = "(grep -v '^" + key + "=' " + FILE + " 2>/dev/null; echo '" + key + "=" + value + "') > " + FILE + ".tmp; mv " + FILE + ".tmp " + FILE + "; chmod 666 " + FILE;
-        Shell.exec(cmd, 4000);
-        try { if (CACHE != null) CACHE.put(key, value); } catch (Throwable ignored) {}
-        cacheAt = System.currentTimeMillis();
+        if (Shell.exec(cmd, 4000) == null) return false;
         return true;
     }
 
@@ -110,7 +134,7 @@ public final class ClusterUiStyle {
     public static void reset(String[] only) {
         if (only == null || only.length == 0) {
             Shell.exec("rm -f " + FILE, 5000);
-            CACHE = null;
+            synchronized (CACHE_LOCK) { CACHE = null; }
             return;
         }
         StringBuilder re = new StringBuilder("^(");
@@ -121,18 +145,7 @@ public final class ClusterUiStyle {
         re.append(")\\.");
         Shell.exec("grep -vE '" + re + "' " + FILE + " > " + FILE + ".tmp 2>/dev/null; "
                 + "mv " + FILE + ".tmp " + FILE + "; chmod 666 " + FILE, 5000);
-        CACHE = null;
-    }
-
-    private static boolean write(Map<String, String> m) {
-        StringBuilder sb = new StringBuilder("printf '%b' '");
-        for (Map.Entry<String, String> e : m.entrySet()) {
-            sb.append(e.getKey()).append('=').append(e.getValue()).append("\\n");
-        }
-        sb.append("' > ").append(FILE).append("; chmod 666 ").append(FILE);
-        // 一次写入，不再额外 grep 验证（每次 shell 往返 ~100ms，点击会明显发卡）
-        Shell.exec(sb.toString(), 8000);
-        return true;
+        synchronized (CACHE_LOCK) { CACHE = null; }
     }
 
     public static int parse(String hex, int fallback) {

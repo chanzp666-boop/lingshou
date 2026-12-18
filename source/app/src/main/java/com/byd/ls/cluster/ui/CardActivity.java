@@ -29,6 +29,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.WindowManager;
@@ -338,7 +339,9 @@ public class CardActivity extends Activity {
         cardView = new CardView(this);
         VehicleData.setAdasInvalidator(() -> {
             CardView v = cardView;
-            if (v != null) v.postInvalidate();
+            if (v != null) v.post(new Runnable() {
+                @Override public void run() { v.invalidateData(); }
+            });
         });
         setContentView(cardView);
 
@@ -349,9 +352,7 @@ public class CardActivity extends Activity {
         static final long LYRIC_LEAD_MS = 80L;
         private static long lastLoggedLd = -1;
 
-        static final int BG_TOP = 0xFF232E40, BG_BOT = 0xFF161E2B;
-        static final int FG = 0xFFE9EFF7, FG_DIM = 0xFF8496AE, FG_DIM2 = 0xFF6C7C94;
-        static final int ACCENT = 0xFF4DA3FF, GREEN = 0xFF2FD79B;
+        static final int FG_DIM2 = 0xFF6C7C94;
 
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.text.TextPaint txt = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -595,6 +596,27 @@ public class CardActivity extends Activity {
         private int lastLyricLines = 0;
         /** 歌词为空时的重试节拍，避免只转唱片时永远不进 drawLyrics。 */
         private long lyricKickAt = 0L;
+        /** 1.5.7：VehicleData 显示版本；静止态只有版本变化才重绘。 */
+        private long lastVehicleRev = VehicleData.revision();
+        /** 熄屏/窗口不可见期间挂起绘制，恢复可见时强制丢一次静态层缓存。 */
+        private boolean wasHidden = true;
+        private PowerManager pmCached;
+        private long screenCheckAt = 0L;
+        private boolean screenOn = true;
+
+        private void invalidateData() {
+            lastVehicleRev = VehicleData.revision();
+            lastKeyAt = 0L;
+            postInvalidate();
+        }
+
+        private boolean isScreenOnCached(long now) {
+            if (pmCached == null) return true;
+            if (screenCheckAt != 0L && now - screenCheckAt < 500L) return screenOn;
+            screenCheckAt = now;
+            try { screenOn = pmCached.isInteractive(); } catch (Throwable ignored) { screenOn = true; }
+            return screenOn;
+        }
 
         private final Runnable tick = new Runnable() {
             @Override public void run() {
@@ -607,6 +629,22 @@ public class CardActivity extends Activity {
                 // 1.4.139：心跳跟「窗口是否存在」走，不跟前台走 —— 被顶到后台也要继续跳，
                 // 否则 :guard 侧读心跳 25s 后照样判死重拉。
                 if (windowAttached && windowVisible && now - beatAt > 10000L) { beatAt = now; Card.beat(); }
+                // 1.5.7：卡片不可见或屏幕关闭时彻底停掉刷新/重绘（只保留心跳和 1s 慢醒），
+                // 避免熄火/息屏期间空转；恢复可见后丢一次静态缓存并补一帧。
+                if (!windowAttached || !windowVisible || !isScreenOnCached(now)) {
+                    wasHidden = true;
+                    postDelayed(this, 1000);
+                    return;
+                }
+                if (wasHidden) {
+                    wasHidden = false;
+                    lastVehicleRev = VehicleData.revision();
+                    lastKeyAt = 0L;
+                    invalidate();
+                }
+                // 1.5.7：静态卡片不再重绘后 onDraw 不会刷新 lastUiAt；
+                // 可见且亮屏时由 tick 保活，否则 60s 后轮询和 ls-nav 会退出，导航无法再被识别。
+                if (FeatureGate.nav()) NavState.keepCardAlive();
                 // 没有音乐、也没有歌词动画时，界面是静止的：完全不重绘，1 秒轮一次看状态就够。
                 // 以前固定 250ms 重绘一次，白烧了一个核的 4~5%。
                 // 歌词滚动刷整条歌词带；只转唱片时只刷唱片那一小块（面积差 6 倍，30fps 也不费）
@@ -659,7 +697,12 @@ public class CardActivity extends Activity {
                         long next = nextLyricAnimDelay();
                         if (next >= 700L) {
                             if (FeatureGate.vehicle()) VehicleData.refresh(getContext());
-                            invalidate();
+                            long rev = VehicleData.revision();
+                            if (rev != lastVehicleRev) {
+                                lastVehicleRev = rev;
+                                lastKeyAt = 0L;
+                                invalidate();
+                            }
                         }
                         postDelayed(this, next);
                     }
@@ -672,9 +715,17 @@ public class CardActivity extends Activity {
                     // refresh() 只在 onDraw 里调用，而这里以前只 postDelayed(1000) 不重绘，
                     // 于是「没音乐 = 不重绘 = 永远不取数」，界面就冻在第一次画的 "--" 上
                     // （真机实测 Total frames rendered: 2，油耗/胎压/歌曲全是空白）。
+                    // 1.5.7：静止态每秒看一次车辆数据版本；数据真变了才整屏重绘，
+                    // 不再每 700ms 无条件 invalidate（1920x720 静态层每帧重建是 CPU 大头）。
+                    // refresh() 仍要定时调用，否则速表/胎压/油耗永远不更新。
                     if (FeatureGate.vehicle()) VehicleData.refresh(getContext());
-                    invalidate();
-                    postDelayed(this, 700);
+                    long rev = VehicleData.revision();
+                    if (rev != lastVehicleRev) {
+                        lastVehicleRev = rev;
+                        lastKeyAt = 0L;
+                        invalidate();
+                    }
+                    postDelayed(this, 1000);
                 }
             }
         };
@@ -682,6 +733,7 @@ public class CardActivity extends Activity {
         CardView(Context c) {
             super(c);
             setBackgroundColor(0x00000000);
+            pmCached = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
             setLayerType(View.LAYER_TYPE_NONE, null);   // 用局部刷新省 CPU；硬件层会强制整层重绘，反而更贵
             line.setStyle(Paint.Style.STROKE);
             line.setStrokeCap(Paint.Cap.ROUND);
@@ -1245,9 +1297,12 @@ public class CardActivity extends Activity {
                     if (ii >= 0 && ii < ls.size()) { lastK = k; break; }
                 }
                 // ===== 先排版：长行自动换行，按实际高度累加，放不下的行直接不画 =====
-                final float BOT = SB - 6;
-                final float TOP = bigMusic() ? (BIG_LYRIC_TOP + BIG_LYRIC_TEXT_DY - 6f) : (artY() - 12f);
-                final float maxW = bigMusic() ? LYRIC_MAX_W : ((SL + 556) - lx);
+                final boolean big = bigMusic();
+                // 大窗顶部放宽到卡片安全区上沿附近，底部最多到 SB-4；小窗保持原边界。
+                final float BOT = big ? (SB - 4f) : (SB - 6f);
+                final float TOP = big ? (BIG_LYRIC_TOP + 4f) : (artY() - 12f);
+                final float PAD = 4f;
+                final float maxW = big ? LYRIC_MAX_W : ((SL + 556) - lx);
 
                 // 偏移 8：支持 k = -8..7
                 final int OFF = 8, SPAN = 16;
@@ -1258,8 +1313,9 @@ public class CardActivity extends Activity {
                 android.text.StaticLayout[] layOf = lyLay;
                 boolean[] hasOf = lyHas;
                 java.util.Arrays.fill(hasOf, false);
+                java.util.Arrays.fill(yOf, 0f);
 
-                // 1) 为每个 k 建 layout（自动换行，不截断）
+                // 1) 为每个 k 建 layout（当前句完整折行，其余句最多 3 行）
                 for (int k = minK; k <= maxK; k++) {
                     int i = baseIdx + k;
                     if (i < 0 || i >= ls.size()) continue;
@@ -1286,12 +1342,12 @@ public class CardActivity extends Activity {
                                 || slWidth[slot] != (int) maxW
                                 || Math.abs(slSize[slot] - size) > 0.5f;
                         if (stale) {
-                            sl = android.text.StaticLayout.Builder
+                            android.text.StaticLayout.Builder sb = android.text.StaticLayout.Builder
                                     .obtain(text, 0, text.length(), txt, Math.max(24, (int) maxW))
-                                    .setMaxLines(3)
                                     .setIncludePad(false)
-                                    .setLineSpacing(2f, 1.05f)    // 换行句内部行距 ≈34，小于句间 44
-                                    .build();
+                                    .setLineSpacing(2f, 1.05f);    // 换行句内部行距 ≈34，小于句间 44
+                            if (rel != 0) sb.setMaxLines(3);
+                            sl = sb.build();
                             slCache[slot] = sl;
                             slText[slot] = text;
                             slEl[slot] = el;
@@ -1307,41 +1363,69 @@ public class CardActivity extends Activity {
                     hasOf[si] = true;
                 }
 
-                // 2) 以当前行为锚点，向下再向上累加高度
-                int si0 = OFF;                       // k = 0
-                if (!hasOf[si0]) {
-                    // 当前行不存在（极少见），退化为按 k 顺序画
-                } else {
-                    // 句间行距(lineH) > 换行句内部行距(INNER)，排版才好看
-                    final float INNER = bigMusic() ? 34f : 30f;
-                    final float GAPV  = bigMusic() ? 18f : 8f;
+                // 2) 以当前句为锚点：当前句完整显示，上下句只放完整块
+                int curK = 0;
+                if (idx >= 0 && idx < ls.size()) {
+                    int ck = idx - baseIdx;
+                    if (ck >= 0 && ck <= maxK && hasOf[ck + OFF]) curK = ck;
+                }
+                int curSi = curK + OFF;
+                if (hasOf[curSi]) {
+                    final float GAPV = big ? 18f : 8f;
+                    float curS0 = szOf[curSi];
+                    // 纵向位置沿用原锚点；字号缩小时仍按原字号锚点定位
+                    float curTop = baseY + slotShift - curS - progress * lineH;
 
-                    float curBox = szOf[si0]
-                            + (layOf[si0].getLineCount() - 1) * INNER + GAPV;
-                    float curTop = baseY + slotShift - szOf[si0] - progress * lineH;
-                    yOf[si0] = curTop + szOf[si0];
-                    float bottom = curTop + curBox;               // 下一句的盒顶
+                    android.text.StaticLayout curLay = layOf[curSi];
+                    float curExt = curLay.getLineCount() > 1 ? curLay.getHeight() : curS0;
+                    float availH = BOT - TOP - 2f * PAD;
+                    if (curExt > availH) {
+                        String cel = elOf[curSi];
+                        String ctext = ls.get(baseIdx + curK);
+                        float fs = curS0;
+                        while (curExt > availH && fs > 8f) {
+                            fs = Math.max(8f, fs - 2f);
+                            txt.setTypeface(tfFor(cel));
+                            txt.setFakeBoldText(fakeBoldFor(cel));
+                            txt.setTextSize(fs);
+                            txt.setTextAlign(Paint.Align.LEFT);
+                            curLay = android.text.StaticLayout.Builder
+                                    .obtain(ctext, 0, ctext.length(), txt, Math.max(24, (int) maxW))
+                                    .setIncludePad(false)
+                                    .setLineSpacing(2f, 1.05f)
+                                    .build();
+                            curS0 = fs;
+                            curExt = curLay.getLineCount() > 1 ? curLay.getHeight() : curS0;
+                        }
+                        layOf[curSi] = curLay;
+                        szOf[curSi] = curS0;
+                    }
 
-                    for (int k = 1; k <= maxK; k++) {
+                    float minTop = TOP + PAD;
+                    float maxTop = BOT - PAD - curExt;
+                    if (maxTop < minTop) maxTop = minTop;
+                    if (curTop < minTop) curTop = minTop;
+                    else if (curTop > maxTop) curTop = maxTop;
+                    yOf[curSi] = curTop + curS0;
+
+                    float nextTop = curTop + curExt + GAPV;
+                    for (int k = curK + 1; k <= maxK; k++) {
                         int si = k + OFF;
                         if (si >= SPAN || !hasOf[si]) break;
-                        float box = szOf[si]
-                                + (layOf[si].getLineCount() - 1) * INNER + GAPV;
-                        if (bottom + box > BOT + lineH * 0.5f) break;   // 放不下就不画
-                        yOf[si] = bottom + szOf[si];
-                        bottom += box;
+                        float ext = layOf[si].getLineCount() > 1 ? layOf[si].getHeight() : szOf[si];
+                        if (nextTop + ext > BOT - PAD) break;   // 只画完整句块
+                        yOf[si] = nextTop + szOf[si];
+                        nextTop += ext + GAPV;
                     }
-                    float top = curTop;                           // 上一句的盒底
-                    for (int k = -1; k >= minK; k--) {
+                    float prevBottom = curTop - GAPV;
+                    for (int k = curK - 1; k >= minK; k--) {
                         int si = k + OFF;
                         if (si < 0 || !hasOf[si]) break;
-                        float box = szOf[si]
-                                + (layOf[si].getLineCount() - 1) * INNER + GAPV;
-                        // 169 的连续滚动：只挡住完全出界的行，半出界的行继续画，
-                        // 由下面的 clip 裁掉上半截，避免第一行“停住后突然消失”。
-                        if (top <= TOP) break;
-                        top -= box;
-                        yOf[si] = top + szOf[si];
+                        float ext = layOf[si].getLineCount() > 1 ? layOf[si].getHeight() : szOf[si];
+                        float prevTop = prevBottom - ext;
+                        if (prevTop < TOP + PAD) break;        // 只画完整句块
+                        yOf[si] = prevTop + szOf[si];
+                        prevBottom = prevTop - GAPV;
                     }
                 }
 
@@ -1357,12 +1441,10 @@ public class CardActivity extends Activity {
                     int color = colOf[si];
                     float y = yOf[si];
                     if (y == 0f) continue;                      // 没排到位置 = 放不下
-                    final float INNER2 = bigMusic() ? 34f : 30f;
-                    final float GAPV2  = bigMusic() ? 18f : 8f;
-                    float box = size + (sl.getLineCount() - 1) * INNER2 + GAPV2;
+                    float extent = sl.getLineCount() > 1 ? sl.getHeight() : size;
                     float glyphTop = y - size;
-                    // 完全在歌词区外才跳过；半出界的行交给 clipRect 裁切。
-                    if (glyphTop + box <= TOP + 1f || glyphTop > BOT) continue;
+                    // 排布阶段已只保留完整句块，这里再兜底跳过区外项。
+                    if (glyphTop < TOP - 1f || glyphTop + extent > BOT + 1f) continue;
 
                     Typeface tf = tfFor(elLyric);
                     txt.setTypeface(tf);

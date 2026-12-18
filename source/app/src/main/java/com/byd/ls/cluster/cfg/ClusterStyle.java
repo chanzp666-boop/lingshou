@@ -67,7 +67,6 @@ public final class ClusterStyle {
 
     private static final HashMap<String, String> MAP = new HashMap<String, String>();
     private static String lastRaw = "";
-    private static long lastRead = 0L;
 
     /** 配置是否已至少装载过一次（首次装载必须成功，之后才允许按 mtime 跳过）。 */
     private static final class Rad {
@@ -158,7 +157,7 @@ public final class ClusterStyle {
     private static long lastStat = 0L;
     private static long lastMtime = -1L;
 
-    private static void maybeReload() {
+    private static synchronized void maybeReload() {
         long now = android.os.SystemClock.elapsedRealtime();
         if (now - lastStat < 2000) return;
         lastStat = now;
@@ -166,6 +165,15 @@ public final class ClusterStyle {
         long mtime = f.exists() ? f.lastModified() : -1L;
         if (mtime == lastMtime && rad.isLoaded()) return;   // 文件没动过，直接跳过解析
         lastMtime = mtime;
+        reload();
+        rad.setLoaded();
+    }
+
+    /** 元素设置写入完成后立即重载，不等 2 秒节流。 */
+    public static synchronized void reloadNow() {
+        lastStat = android.os.SystemClock.elapsedRealtime();
+        File f = new File(FILE);
+        lastMtime = f.exists() ? f.lastModified() : -1L;
         reload();
         rad.setLoaded();
     }

@@ -5,11 +5,21 @@ Android 10 车机应用：主屏全屏手势 + 仪表屏自绘卡片（油耗/�
 
 ## 版本
 
-- `versionCode 2699` / `versionName 1.5.6.2`
+- `versionCode 2700` / `versionName 1.5.7`
 - 主进程名 `com.byd.autovideo`（`android:process`，仅进程名伪装；包名仍 `com.byd.ls`）。
 - `LocalActionReceiver` 不导出，`RestartReceiver` 只接收 `com.byd.ls.action.RESTART`。
 - 保留 `WAKE_LOCK`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 权限，保持与历史公开版一致。
 - 公开源码中 ADB 命令、无障碍组件、仪表卡片、通知监听、守护进程均按 `com.byd.ls` / `com.byd.autovideo` 解析。
+
+## 1.5.7 性能与稳定性优化
+
+- **卡片渲染**：静止态仅在车辆显示数据变化时重绘；息屏或卡片不可见时暂停刷新与重绘，恢复可见后补一帧；导航轮询由可见态 tick 保活。
+- **车辆数据**：刷新改为常驻单线程；油耗/电耗直读节流到 3 秒；FID 只轮询界面使用的 20 个字段，息屏或卡片不可见时跳过整表读取。
+- **样式编辑**：样式写入改为单线程串行队列，面板缓存加锁并支持即时回刷，避免快速连点写坏临时文件。
+- **歌词排版**：大窗歌词当前句完整折行显示，上下句只放完整句块；当前句超出可视高度时自动缩小字号，避免重叠与截断。
+- **看门狗与进程判活**：热循环改用 shell 内建读取 cmdline/uptime，减少 fork；主进程精确匹配；日志裁剪、手势/卡片巡检降频到稳态兜底。
+- **稳定性修复**：helper 导航拉起与退出清理 `logcat` 并等待后台进程完成启动；修复熄火保活入口竞态；分块写文件增加字节数/sha256 校验与原子替换；清理死代码。
+- 构建验证：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**193 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；APK `versionCode=2700`、`versionName=1.5.7`；公开证书 SHA-256 与旧公开包一致；本轮仅静态核对不装车。
 
 ## 1.5.6.2 设置页三标签 / 熄火保活 / 自动点击弹窗
 

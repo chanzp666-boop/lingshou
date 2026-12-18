@@ -297,7 +297,7 @@ object AdbManager {
         val uid = android.os.Process.myUid()
         // 主进程名 16 字符，pidof 全名可能匹配不到（comm 截断到 15）；全名和 15 字符前缀都试。
         val cmd = "for p in \$(pidof $main 2>/dev/null) \$(pidof ${main.dropLast(1)} 2>/dev/null); do " +
-            "c=\$(tr '\\0' '\\n' < /proc/\$p/cmdline 2>/dev/null | head -n 1); " +
+            "c=\"\"; IFS= read -r -d \"\" c < /proc/\$p/cmdline 2>/dev/null || c=\"\"; " +
             "[ \"\$c\" = \"$main\" ] || continue; " +
             "[ \"\$(cat /proc/\$p/comm 2>/dev/null)\" = \"ls.guard\" ] && continue; " +
             "[ \"\$(stat -c %u /proc/\$p 2>/dev/null)\" = \"$uid\" ] && echo \$p; " +
@@ -308,7 +308,7 @@ object AdbManager {
         if (found.isNotEmpty()) return found
         // pidof 不可用/两个名字都匹配不到时，才扫 /proc；不要在每次状态刷新都全扫。
         val fallback = "for d in /proc/[0-9]*; do p=\${d##*/}; " +
-            "c=\$(tr '\\0' '\\n' < \$d/cmdline 2>/dev/null | head -n 1); " +
+            "c=\"\"; IFS= read -r -d \"\" c < \$d/cmdline 2>/dev/null || c=\"\"; " +
             "[ \"\$c\" = \"$main\" ] || continue; " +
             "[ \"\$(cat \$d/comm 2>/dev/null)\" = \"ls.guard\" ] && continue; " +
             "[ \"\$(stat -c %u \$d 2>/dev/null)\" = \"$uid\" ] && echo \$p; " +

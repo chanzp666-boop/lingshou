@@ -24,7 +24,7 @@
 
 PKG=com.byd.ls
 MAIN_PROC=com.byd.autovideo
-# 主进程名 16 字符，/proc/<pid>/comm 会截断到 15；判活只能看 cmdline。
+# 主进程名 16 字符，/proc/<pid>/comm 会截断到 15；判活只能看 cmdline（全名+15 字符前缀都试）。
 APP_UID=$(dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*userId=\([0-9][0-9]*\).*/\1/p' | head -n 1)
 # 1.5.4.44：/proc 根可覆盖，只为单测能喂假进程树；车机上永远是默认 /proc。
 PROC=${PROC:-/proc}
@@ -59,8 +59,10 @@ log() { echo "$(date +%m-%d_%H:%M:%S) $*" >> "$LOG" 2>/dev/null; }
 
 trimlog() {
   [ -f "$LOG" ] || return 0
-  sz=$(wc -c < "$LOG" 2>/dev/null | tr -d " ")
-  if [ -n "$sz" ] && [ "$sz" -gt 65536 ]; then
+  sz=$(wc -c < "$LOG" 2>/dev/null)
+  set -- $sz
+  sz=${1:-0}
+  if [ "$sz" -gt 65536 ]; then
     tail -n 100 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
   fi
 }
@@ -68,8 +70,11 @@ trimlog() {
 # 冷启动保护：/data/local/tmp 的 TICKSTAMP 会跨重启保留，旧逻辑把“上次开机到本次开机”
 # 的时间差误判成 suspend→resume，开机 60s 后直接 am force-stop 自己。
 # uptime 足够短时只重置计时，不做硬恢复，也不重建还没 attach 的卡片窗口。
+# 用 shell 内建 read 读 /proc/uptime，避免每轮 fork cut。
 uptime_sec() {
-  cut -d. -f1 /proc/uptime 2>/dev/null
+  up=""
+  IFS=' .' read -r up _ 2>/dev/null < /proc/uptime || return 1
+  [ -n "$up" ] && echo "$up"
 }
 
 in_boot_guard() {
@@ -88,20 +93,51 @@ a11y_in_list() {
 }
 
 alive() {
-  # 1.5.6beta1：主进程名 com.byd.autovideo 是 16 字符，Linux comm 只有 15 字符，
-  # 不能再按 comm == PKG 判活。这里按 /proc/<pid>/cmdline 完整匹配，排除 native
-  # 守护（comm=ls.guard），并尽量按 App UID 排除以后 OTA 装上的同名真实进程。
+  # 主进程名 com.byd.autovideo 是 16 字符，Linux comm 会截断到 15，不能按 comm 判活；
+  # 这里按 /proc/<pid>/cmdline 完整匹配，排除 native 守护（comm=ls.guard），并用
+  # App UID 排除其它同 cmdline 的残留进程。pidof 同时试全名和 15 字符前缀。
+  #
+  # 1.5.7 CPU：loop 热路径用 CACHED_PID 做内建复核，零 fork；只有 PID 失效才走
+  # pidof/扫描 /proc。FAST_CHECK 只有常驻 loop 会打开，单测保持原逐次判活语义。
   MAIN_PID=""
   cand=""
+  if [ "${FAST_CHECK:-0}" = "1" ] && [ -n "${CACHED_PID:-}" ]; then
+    p=$CACHED_PID
+    if [ -r "$PROC/$p/cmdline" ]; then
+      c=""
+      IFS= read -r -d "" c 2>/dev/null < "$PROC/$p/cmdline" || :
+      if [ "$c" = "$MAIN_PROC" ]; then
+        cm=""
+        IFS= read -r cm 2>/dev/null < "$PROC/$p/comm" || :
+        if [ "$cm" != "ls.guard" ]; then
+          uid=""
+          if [ -n "$APP_UID" ] && [ -r "$PROC/$p/status" ]; then
+            while IFS= read -r l; do
+              case "$l" in
+                Uid:*) set -- $l; uid=$2; break ;;
+              esac
+            done < "$PROC/$p/status"
+          fi
+          if [ -z "$APP_UID" ] || [ -z "$uid" ] || [ "$uid" = "$APP_UID" ]; then
+            MAIN_PID=$p
+            return 0
+          fi
+        fi
+      fi
+    fi
+  fi
   # pidof 全名在 16 字符时可能匹配不到（内核 comm 截断）；再试 15 字符前缀。
-  for p in $(pidof "$MAIN_PROC" 2>/dev/null) $(pidof "${MAIN_PROC%?}" 2>/dev/null); do cand="$cand $p"; done
+  cand=$(pidof "$MAIN_PROC" 2>/dev/null) $(pidof "${MAIN_PROC%?}" 2>/dev/null)
   if [ -z "$cand" ]; then
     # 裁剪版 toybox 没有 pidof 时，直接扫 /proc；只在没有候选时走这条慢路径。
     for d in "$PROC"/[0-9]*; do
       [ -d "$d" ] || continue
       p=${d##*/}
       [ -r "$d/cmdline" ] || continue
-      c=$(tr '\0' '\n' < "$d/cmdline" | head -n 1)
+      # 用 shell 内建 read 读首个 NUL 分隔参数，不能再起 tr|head：车机上每条
+      # toybox 管线约 43ms CPU，pidof 无候选全扫 200+ 进程会顶满单核。
+      c=""
+      IFS= read -r -d "" c 2>/dev/null < "$d/cmdline" || :
       [ "$c" = "$MAIN_PROC" ] && cand="$cand $p"
     done
   fi
@@ -110,21 +146,34 @@ alive() {
     if [ ! -r "$PROC/$p/cmdline" ]; then
       # cmdline 读不到（受限环境）：保守判活，宁可漏拉不可狂拉。
       MAIN_PID=$p
+      CACHED_PID=$p
       return 0
     fi
-    c=$(tr '\0' '\n' < "$PROC/$p/cmdline" | head -n 1)
+    c=""
+    IFS= read -r -d "" c 2>/dev/null < "$PROC/$p/cmdline" || :
     if [ -z "$c" ]; then
       # cmdline 读不到（受限环境）：保守判活，宁可漏拉不可狂拉。
       MAIN_PID=$p
+      CACHED_PID=$p
       return 0
     fi
     [ "$c" = "$MAIN_PROC" ] || continue
-    [ "$(cat "$PROC/$p/comm" 2>/dev/null)" = "ls.guard" ] && continue
+    cm=""
+    IFS= read -r cm 2>/dev/null < "$PROC/$p/comm" || :
+    [ "$cm" = "ls.guard" ] && continue
     if [ -n "$APP_UID" ]; then
-      uid=$(stat -c %u "$PROC/$p" 2>/dev/null)
+      uid=""
+      if [ -r "$PROC/$p/status" ]; then
+        while IFS= read -r l; do
+          case "$l" in
+            Uid:*) set -- $l; uid=$2; break ;;
+          esac
+        done < "$PROC/$p/status"
+      fi
       [ -z "$uid" ] || [ "$uid" = "$APP_UID" ] || continue
     fi
     MAIN_PID=$p
+    CACHED_PID=$p
     return 0
   done
   return 1
@@ -136,6 +185,28 @@ alive() {
 # 刚起 5 分钟内绝不 force-stop，交给 ensure_a11y 继续软重绑。
 process_age_sec() {
   alive || { echo -1; return; }
+  # 首选内建路径：读 /proc/<pid>/stat 第 22 字段 starttime 与 /proc/uptime 算年龄，
+  # 避免每 5s fork 一次 ps|awk。读不到时回退旧 ps 路径（单测假 pid 走这里）。
+  line=""
+  if IFS= read -r line 2>/dev/null < "$PROC/$MAIN_PID/stat"; then
+    rest=${line##*) }
+    i=1
+    start=""
+    for f in $rest; do
+      if [ "$i" -eq 20 ]; then start=$f; break; fi
+      i=$((i + 1))
+    done
+    if [ -n "$start" ]; then
+      up=""
+      IFS=' .' read -r up _ 2>/dev/null < /proc/uptime
+      if [ -n "$up" ]; then
+        age=$((up - start / 100))
+        [ "$age" -lt 0 ] && age=0
+        echo "$age"
+        return
+      fi
+    fi
+  fi
   et=$(ps -A -o PID,ETIME 2>/dev/null | awk -v pid="$MAIN_PID" '$1==pid {print $2; exit}')
   [ -n "$et" ] || { echo -1; return; }
   # ps 输出异常（某些 toybox 只给 PID+NAME）时不要把它塞进算术表达式。
@@ -586,13 +657,25 @@ hard_heal() {
 # 1.5.0-beta5：这里只做无损巡检，不再直接 force-stop。beta4 现场 22:42:36
 # 把 78 秒循环延迟误判成唤醒，硬恢复把主进程杀了；唤醒恢复交给 ensure_a11y 和
 # App 的显式请求（hard_heal）处理。
+# 当前墙钟秒。loop 热路径打开 USE_EPOCH_TIME 后用 mksh 的 $EPOCHREALTIME（零 fork）；
+# 单测/无该变量的 shell 回退 date，保证 FAKE_NOW 桩继续生效。
+wall_now() {
+  if [ "${USE_EPOCH_TIME:-0}" = "1" ] && [ -n "${EPOCHREALTIME:-}" ]; then
+    WALL_NOW=${EPOCHREALTIME%%.*}
+  else
+    WALL_NOW=$(date +%s 2>/dev/null)
+  fi
+}
+
 resume_check() {
-  now=$(date +%s 2>/dev/null); [ -n "$now" ] || return 0
+  wall_now; now=$WALL_NOW; [ -n "$now" ] || return 0
   if in_boot_guard; then
     echo "$now" > "$TICKSTAMP" 2>/dev/null
     return 0
   fi
-  last=$(cat "$TICKSTAMP" 2>/dev/null); [ -n "$last" ] || last=$now
+  last=""
+  IFS= read -r last 2>/dev/null < "$TICKSTAMP" || :
+  [ -n "$last" ] || last=$now
   echo "$now" > "$TICKSTAMP" 2>/dev/null
   gap=$((now - last))
   [ "$gap" -gt 60 ] || return 0
@@ -638,6 +721,10 @@ if [ "$1" = "loop" ]; then
   trap '[ "$(cat $LOCK/pid 2>/dev/null)" = "$$" ] && rm -rf $LOCK; [ "$(cat $PIDFILE 2>/dev/null)" = "$$" ] && rm -f $PIDFILE; exit 0' EXIT INT TERM
   trimlog
   log "===== LOOP START pid=$$ ====="
+  # 1.5.7 CPU：热循环全部走内建/I-O 缓存；休眠 gap 用 EPOCHREALTIME 不再 fork date。
+  USE_EPOCH_TIME=1
+  FAST_CHECK=1
+  CACHED_PID=""
   ensure_process
   quick_wake_repair
   ensure_gesture
@@ -647,13 +734,14 @@ if [ "$1" = "loop" ]; then
   while true; do
     resume_check
     sleep 5
-    trimlog
+    n=$((n + 1))
+    # 稳态只剩 sleep 一个外部进程；日志/手势/卡片/无障碍巡检降到低频兜底。
+    if [ $((n % 12)) -eq 0 ]; then trimlog; fi
     ensure_process
     quick_wake_repair
     hard_heal
-    n=$((n + 1))
-    if [ $((n % 3)) -eq 0 ]; then ensure_gesture; fi
-    if [ $((n % 3)) -eq 0 ]; then ensure_card; fi
+    if [ $((n % 6)) -eq 0 ]; then ensure_gesture; fi
+    if [ $((n % 12)) -eq 0 ]; then ensure_card; fi
     if [ $((n % 12)) -eq 0 ]; then ensure_a11y; fi
   done
 elif [ "$1" = "once" ] || [ -z "$1" ]; then

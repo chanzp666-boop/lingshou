@@ -52,7 +52,6 @@ public final class NavProbe {
     /** 连续失败次数：上层据此在失联很久后做安全回退。 */
     public static volatile int failStreak = 0;
     /** 兼容旧字段。 */
-    public static volatile int blueTop = -1;
 
     private NavProbe() {}
 

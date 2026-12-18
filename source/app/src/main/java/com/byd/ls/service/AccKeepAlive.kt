@@ -27,7 +27,7 @@ import java.lang.reflect.Method
  *  2. 每 20s 经 [ShellManager.execPrivileged]（adblib，uid2000）调
  *     `service call power 9 i64 <uptimeMillis> i32 9 s16 ACC_ON s16 com.android.shell`
  *     （IPowerManager.wakeUp，WAKE_REASON_ACCON=9，交付包 09 BootKeeper 同款节奏）；
- *  3. 每 10s 读背光，> 0 时 `service call power 37 null`（TurnBacklightOffWithLock）压回 0；
+ *  3. 每 20s 读背光，> 0 时 `service call power 37 null`（TurnBacklightOffWithLock）压回 0；
  *  4. 每 30s 补 `svc wifi enable` + `location_mode 3`。
  *
  * 为什么必须走 uid2000：app uid(10218) 没有 DEVICE_POWER 权限，7.17 的反射调用被拒
@@ -41,10 +41,10 @@ object AccKeepAlive {
     private const val TAG = "AccKeepAlive"
     private const val WAKE_LOCK_TAG = "ls:accKeepAlive"
     private const val BACKLIGHT_PATH = "/sys/class/backlight/panel0-backlight/brightness"
-    private const val TICK_OFF_MS = 500L
+    private const val TICK_OFF_MS = 1_000L
     private const val TICK_ON_MS = 2_000L
     private const val WAKE_PERIOD_MS = 20_000L
-    private const val BACKLIGHT_PERIOD_MS = 10_000L
+    private const val BACKLIGHT_PERIOD_MS = 20_000L
     private const val NET_PERIOD_MS = 30_000L
 
     /** 保活路径的单条命令都要短：adblib 遇超时会把整条通道重建（2~3s 足够 service call） */
@@ -100,7 +100,7 @@ object AccKeepAlive {
         try {
             while (currentCoroutineContext().isActive) {
                 if (isAccOff(ctx)) {
-                    enterKeepAlive(ctx)
+                    enterKeepAlive(ctx, token)
                     delay(TICK_OFF_MS)
                 } else {
                     exitKeepAliveForToken(token, "ACC ON")
@@ -164,8 +164,8 @@ object AccKeepAlive {
     //  保活态进入 / 退出
     // =====================================================================
     @Synchronized
-    private fun enterKeepAlive(ctx: Context) {
-        if (keepAliveActive) return
+    private fun enterKeepAlive(ctx: Context, token: Any) {
+        if (runToken !== token || keepAliveActive) return
         keepAliveActive = true
         try {
             val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -180,7 +180,7 @@ object AccKeepAlive {
         wakeJob = scope.launch { wakeLoop(ctx) }
         darkJob = scope.launch { backlightLoop(ctx) }
         netJob = scope.launch { networkLoop(ctx) }
-        LsLog.i(TAG, "ACC OFF：进入保活（持锁 + 20s 特权唤醒 + 10s 压背光 + 网络维持）")
+        LsLog.i(TAG, "ACC OFF：进入保活（持锁 + 20s 特权唤醒 + 20s 压背光 + 网络维持）")
     }
 
     @Synchronized

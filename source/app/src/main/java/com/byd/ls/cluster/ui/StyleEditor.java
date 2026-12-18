@@ -1,5 +1,6 @@
 package com.byd.ls.cluster.ui;
 
+import com.byd.ls.cluster.cfg.ClusterStyle;
 import com.byd.ls.cluster.cfg.ClusterUiStyle;
 import com.byd.ls.cluster.data.Journal;
 
@@ -61,6 +62,7 @@ public class StyleEditor extends Dialog {
     private boolean syncing = false;
     private TextView sizeVal, alphaVal, strokeWVal, strokeOnBtn;
     private TextView[] weightBtns;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
 
     /** 1.4.60：允许只编辑某一栏的元素（音乐 / 胎压 / 油耗），null = 全部 */
     private String[] scope = null;
@@ -284,9 +286,10 @@ public class StyleEditor extends Dialog {
             TextView btn = button(ClusterUiStyle.WEIGHT_NAME[wi], PANEL, TXT, 12f);
             btn.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    ClusterUiStyle.set(el, "weight", String.valueOf(chosen));
+                    final String targetEl = el;
+                    commit(targetEl, "weight", String.valueOf(chosen),
+                            "字重 · " + ClusterUiStyle.LABEL[indexOf(targetEl)] + " · " + ClusterUiStyle.WEIGHT_NAME[chosen]);
                     refreshWeight();
-                    Journal.add("字重 · " + ClusterUiStyle.WEIGHT_NAME[chosen]);
                 }
             });
             weightBtns[wi] = btn;
@@ -336,13 +339,24 @@ public class StyleEditor extends Dialog {
         reset.setLayoutParams(blp);
         reset.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                new Thread(new Runnable() {
+                if (pending != null) {
+                    debounce.removeCallbacks(pending);
+                    pending = null;
+                }
+                final String[] resetScope = scope == null ? null : scope.clone();
+                ClusterUiStyle.enqueue(new Runnable() {
                     @Override public void run() {
-                        ClusterUiStyle.reset(scope);
+                        ClusterUiStyle.reset(resetScope);
+                        ClusterStyle.reloadNow();
                         Journal.add("元素样式已恢复默认");
+                        ui.post(new Runnable() {
+                            @Override public void run() {
+                                if (isShowing()) syncAll();
+                                CardActivity.refreshNow();
+                            }
+                        });
                     }
-                }).start();
-                syncAll();
+                });
             }
         });
         bottom.addView(reset);
@@ -414,17 +428,39 @@ public class StyleEditor extends Dialog {
         debounce.postDelayed(pending, 400);
     }
 
-    private void applyColor(final String hexValue) {
-        final String prop = (strokeTarget ? "stroke." : "color.") + (night ? "night" : "light");
-        preview.setColorNow(hexValue);
-        new Thread(new Runnable() {
+    /**
+     * 所有样式写入统一走串行队列：元素 ID/属性/值在点击瞬间固化，
+     * 后台线程不再读取可变字段 el/night/strokeTarget，避免改 A 串到 B。
+     */
+    private void commit(final String targetEl, final String prop, final String value, final String journal) {
+        ClusterUiStyle.previewSet(targetEl, prop, value);
+        ClusterUiStyle.enqueue(new Runnable() {
             @Override public void run() {
-                ClusterUiStyle.set(el, prop, hexValue);
-                Journal.add(ClusterUiStyle.LABEL[ClusterUiStyle.EL.length > 0 ? indexOf(el) : 0]
-                        + " · " + (strokeTarget ? "描边" : "文字") + " · " + (night ? "深色" : "浅色")
-                        + " = " + hexValue);
+                boolean ok = ClusterUiStyle.set(targetEl, prop, value);
+                if (!ok) ClusterUiStyle.invalidate();
+                ClusterStyle.reloadNow();
+                if (ok && journal != null) Journal.add(journal);
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        if (!ok && isShowing()) syncAll();
+                        CardActivity.refreshNow();
+                    }
+                });
             }
-        }).start();
+        });
+    }
+
+    private void applyColor(final String hexValue) {
+        final String targetEl = el;
+        final boolean targetStroke = strokeTarget;
+        final boolean targetNight = night;
+        final String prop = (targetStroke ? "stroke." : "color.") + (targetNight ? "night" : "light");
+        if (targetEl.equals(el)) preview.setColorNow(hexValue);
+        final String label = ClusterUiStyle.LABEL[indexOf(targetEl)]
+                + " · " + (targetStroke ? "描边" : "文字")
+                + " · " + (targetNight ? "深色" : "浅色")
+                + " = " + hexValue;
+        commit(targetEl, prop, hexValue, label);
     }
 
     private int indexOf(String id) {
@@ -433,42 +469,40 @@ public class StyleEditor extends Dialog {
     }
 
     private void bumpSize(final int delta) {
-        final int cur = ClusterUiStyle.intOf(el, "size", ClusterUiStyle.DEF_SIZE[indexOf(el)]);
-        final int idx = indexOf(el);
+        final String targetEl = el;
+        final int idx = indexOf(targetEl);
+        final int cur = ClusterUiStyle.intOf(targetEl, "size", ClusterUiStyle.DEF_SIZE[idx]);
         int v = Math.max(ClusterUiStyle.MIN_SIZE[idx], Math.min(ClusterUiStyle.MAX_SIZE[idx], cur + delta));
         sizeVal.setText(String.valueOf(v));
-        new Thread(new Runnable() {
-            @Override public void run() { ClusterUiStyle.set(el, "size", String.valueOf(v)); }
-        }).start();
+        commit(targetEl, "size", String.valueOf(v), null);
         preview.invalidate();
     }
 
     private void bumpAlpha(final int delta) {
-        final int cur = ClusterUiStyle.intOf(el, "alpha", ClusterUiStyle.DEF_ALPHA[indexOf(el)]);
+        final String targetEl = el;
+        final int idx = indexOf(targetEl);
+        final int cur = ClusterUiStyle.intOf(targetEl, "alpha", ClusterUiStyle.DEF_ALPHA[idx]);
         int v = Math.max(0, Math.min(255, cur + delta));
         alphaVal.setText(String.valueOf(v));
-        new Thread(new Runnable() {
-            @Override public void run() { ClusterUiStyle.set(el, "alpha", String.valueOf(v)); }
-        }).start();
+        commit(targetEl, "alpha", String.valueOf(v), null);
         preview.invalidate();
     }
 
     private void bumpStrokeW(final int delta) {
-        final int cur = ClusterUiStyle.intOf(el, "stroke.w", ClusterUiStyle.DEF_STROKE_W[indexOf(el)]);
+        final String targetEl = el;
+        final int idx = indexOf(targetEl);
+        final int cur = ClusterUiStyle.intOf(targetEl, "stroke.w", ClusterUiStyle.DEF_STROKE_W[idx]);
         int v = Math.max(0, Math.min(14, cur + delta));
         strokeWVal.setText(String.valueOf(v));
-        new Thread(new Runnable() {
-            @Override public void run() { ClusterUiStyle.set(el, "stroke.w", String.valueOf(v)); }
-        }).start();
+        commit(targetEl, "stroke.w", String.valueOf(v), null);
         preview.invalidate();
     }
 
     private void toggleStroke() {
-        final int cur = ClusterUiStyle.intOf(el, "stroke.on", 1);
+        final String targetEl = el;
+        final int cur = ClusterUiStyle.intOf(targetEl, "stroke.on", 1);
         final int v = cur >= 1 ? 0 : 1;
-        new Thread(new Runnable() {
-            @Override public void run() { ClusterUiStyle.set(el, "stroke.on", String.valueOf(v)); }
-        }).start();
+        commit(targetEl, "stroke.on", String.valueOf(v), null);
         strokeOnBtn.setText(v == 1 ? "显示" : "不显示");
         strokeOnBtn.setBackground(round(v == 1 ? OK : Ui.offBadge(), 10));
         strokeOnBtn.setTextColor(v == 1 ? Ui.onAccent() : Ui.offBadgeText());

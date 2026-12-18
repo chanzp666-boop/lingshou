@@ -123,9 +123,6 @@ class LsAccessibilityService : AccessibilityService() {
         }, 1_000L)
     }
 
-    /** 1.4.140：CONTENT_CHANGED 的 300ms 闸门（地图渲染时事件很密）。 */
-    private var lastNavContentAt = 0L
-
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         // 脱绑状态下直接丢弃事件，不触碰任何无障碍 API（binder 已死，调用即崩）
@@ -152,23 +149,6 @@ class LsAccessibilityService : AccessibilityService() {
                     return
                 }
                 updateImeState(force = false)
-            }
-
-            // 1.4.140：导航中高德持续刷新剩余距离/时间，发的是 CONTENT_CHANGED 而不是 STATE_CHANGED。
-            // 只听 STATE_CHANGED 的话，「导航中」这个证据在 20 秒事件窗之后就会过期，
-            // 像素重新拿回否决权 —— 正好落在高德重绘误翻的窗口里。这里把内容变化也接进来。
-            // 300ms 闸门：地图渲染时这类事件很密，先挡一道再进文本匹配。
-            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                val pkg = event.packageName?.toString() ?: return
-                if (!NavState.isNavPackage(pkg)) return
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastNavContentAt < 300L) return
-                lastNavContentAt = now
-                NavState.onNavWindow(
-                    pkg,
-                    event.text?.joinToString(" ") { it.toString() },
-                    null
-                )
             }
 
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> updateImeState(force = false)

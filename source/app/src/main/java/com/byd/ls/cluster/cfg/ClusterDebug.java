@@ -16,7 +16,6 @@ import android.util.Log;
 public final class ClusterDebug {
     public static final String FLAG = "/sdcard/clusterlab_debug.txt";
 
-    private static final Object LOCK = new Object();
     private static volatile boolean on = false;
     private static volatile long checkedAt = 0L;
 

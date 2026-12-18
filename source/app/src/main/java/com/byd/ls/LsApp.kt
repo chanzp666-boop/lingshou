@@ -249,13 +249,5 @@ class LsApp : Application() {
         @JvmStatic
         fun appContext(): android.content.Context? = sApp
 
-        /**
-         * 本进程的创建时刻（elapsedRealtime）。
-         *
-         * 上电/开机后的头几分钟无障碍几乎必然处于未绑定，此时做任何会中断自身的恢复
-         * 动作都等于自杀：进程刚被广播拉起来又立刻躺下，表现就是开机后什么都没起来。
-         */
-        @JvmField
-        var PROCESS_START_AT = android.os.SystemClock.elapsedRealtime()
     }
 }

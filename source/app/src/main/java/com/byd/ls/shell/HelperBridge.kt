@@ -3,6 +3,7 @@ package com.byd.ls.shell
 import android.content.Context
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
+import com.byd.ls.ProcessIdentity
 import com.byd.ls.util.LsLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -210,10 +211,14 @@ object HelperBridge {
             // 旧 helper 的 cmdline 就是 `ls-nav`（--nice-name 已经把 argv 替换掉），
             // 用 nice-name=... 匹配不到它，会越拉越多；按完整进程名精确杀。
             "pkill -f '^ls-nav\$'\n" +
+            "pkill -f '^logcat -s AmapService:V\$'\n" +
             "sleep 1\n" +
-            "nohup env CLASSPATH=$TMP_DEX app_process /system/bin --nice-name=$NAV_PROC" +
-            " com.byd.ls.helper.HelperMain --navwatch ${ctx.packageName}" +
-            " >/data/local/tmp/ls-nav.log 2>&1 &\n" +
+            "( nohup env CLASSPATH=$TMP_DEX app_process /system/bin --nice-name=$NAV_PROC" +
+            " com.byd.ls.helper.HelperMain --navwatch ${ProcessIdentity.MAIN_PROC}" +
+            " </dev/null >/data/local/tmp/ls-nav.log 2>&1 & )\n" +
+            // adblib 的 shell stream 关闭会带走刚 fork 的后台进程，必须像 ensureDaemon 一样
+            // 等它完成 exec 后再退出脚本（注释与 ensureDaemon 一致）。
+            "sleep 1\n" +
             "echo started\n"
         val b64 = android.util.Base64.encodeToString(body.toByteArray(), android.util.Base64.NO_WRAP)
         // 1.4.126：通道会被别的调用（fid 轮询/看门狗/dex 校验）挤到退避里，一次写失败不代表脚本有问题。
@@ -255,7 +260,7 @@ object HelperBridge {
     fun stopNavWatch(ctx: Context) = runBlocking {
         // --nice-name 会把 helper 的 cmdline 替换成单 token `ls-nav`：用 nice-name= 匹配不到它，
         // 反而匹配到执行本条命令的 sh 自身（shell 被杀 → 缺哨兵 exit=-1 → 通道重建）。与 lswatch.sh 一致按整行锚定。
-        runCatching { ShellManager.exec(ctx, "pkill -f '^$NAV_PROC\$'", 6_000L) }
+        runCatching { ShellManager.exec(ctx, "pkill -f '^$NAV_PROC\$'; pkill -f '^logcat -s AmapService:V\$'", 6_000L) }
         Unit
     }
 
