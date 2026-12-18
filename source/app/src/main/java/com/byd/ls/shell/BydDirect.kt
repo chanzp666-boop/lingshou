@@ -182,7 +182,7 @@ object BydDirect {
     @JvmStatic
     @Synchronized
     fun registerAdasListener(ctx: Context) {
-        if (!FeatureGate.card()) return
+        if (!FeatureGate.card() || !FeatureGate.adas()) return
         // 按设备检查成功与否：setting 曾因权限失败，不能因为 charging 成功就放弃重试。
         for (dev in listOf("charging", "setting")) {
             if (adasBound.containsKey(dev)) continue

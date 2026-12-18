@@ -31,6 +31,8 @@ class CardFlagDiskTest {
         flag = File(ctx.filesDir, "ls_card_any.flag")
         flag.delete()
         GesturePrefs.clusterEnabled = true
+        GesturePrefs.showStatusCard = true
+        GesturePrefs.showStatus = false
         GesturePrefs.showOil = false
         GesturePrefs.showElec = false
         GesturePrefs.showTotal = false

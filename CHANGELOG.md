@@ -2,6 +2,18 @@
 
 > 按版本看「做了什么 / 遇到什么坑 / 怎么收口」，见 [`VERSION_HISTORY.md`](VERSION_HISTORY.md)；本文件保留完整发布记录。
 
+## 1.5.9（versionCode 2702，2026-12-18）
+
+- **版本**：`versionCode 2702` / `versionName 1.5.9`；包名 `com.byd.ls`，独立公开 release 签名。公开 code 2702 保证已装 1.5.8 / 2701 及更早公开版可直接覆盖升级。
+- **车辆信息卡片**：仪表页右列原「油耗卡片」+「胎压卡片」合并为一张「车辆信息卡片」，新增卡片总开关；综合油耗、本次油耗、本次电耗、胎压、状态文字各自独立开关。
+- **状态元素**：新增「状态元素（油耗/胎压/状态文字 的颜色·大小·粗细·描边）」统一入口；状态文字与油耗/胎压解耦，单独关闭状态不影响油耗与胎压。
+- **回收强度**：接入 `Setting.SET_DR_ENERGY_FB`、`OPERATION_MODE`、`INSTRUMENT_MODE` 三路候选，按顺序取首个有效值，状态行显示「回收标准 / 回收较大」；回收值变化会触发静态层重建。
+- **自适应熄火保活**：ACC OFF 后按 20s→60s→120s 退避唤醒；网络恢复即拉活，装了 Tailscale（`com.tailscale.ipn`）时等待 `tun0` 在线，未安装则只按网络状态放宽；去掉强制开 Wi-Fi/定位。设置页「熄火功能保活」改为「熄火保活」。
+- **设置页 UI**：状态卡片标题改为「车辆信息卡片」；油耗上下移动按钮移到文字下方左对齐；修复熄火保活开关被裁切、与上方开关不对齐。
+- **构建/验证**：JDK 17，`testReleaseUnitTest` **BUILD SUCCESSFUL**；**194 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；`clean assembleRelease` 通过；APK 1,635,979 B，sha256 `db65cc6fe3a69f8868773c7b14551d19ec71552fa7cff771eabd57e41624541a`；公开证书 SHA-256 校验与旧公开包一致；aapt2 静态核对 `versionCode=2702`、`versionName=1.5.9`。
+- **未装车说明**：本轮仅单测 + lint + aapt2 静态核对，不装车；实车使用需自行确认 ADB 授权与权限行为。
+- **产物**：`apk/lingshou-1.5.9.apk`；历史 `v1.5.8`、`v1.5.7`、`v1.5.6.2`、`v1.5.4.46`、`v1.5.4.6`、`v1.5.3` 的 tag、Release 与 APK 保留。
+
 ## 1.5.8（versionCode 2701，2026-12-18）
 
 - **版本**：`versionCode 2701` / `versionName 1.5.8`；包名 `com.byd.ls`，独立公开 release 签名。公开 code 2701 保证已装 1.5.7 / 2700 及更早公开版可直接覆盖升级。

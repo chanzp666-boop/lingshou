@@ -40,12 +40,16 @@ object GesturePrefs {
     const val KEY_YIELD_NAV = "cluster_yield_nav"
     /** 1.4.137：开机把仪表投屏打到 16 档（全屏地图 + 顶部横条导航卡），默认开 */
     const val KEY_PROJECTION_FULL = "cluster_projection_full"
-    /** 1.5.6beta7.16：熄火功能保活（默认关；ACC OFF 时主进程内保活 + 压背光 + 网络维持） */
+    /** 1.5.6beta7.16：熄火保活（默认关；ACC OFF 时主进程内保活 + 压背光 + 自适应唤醒） */
     const val KEY_ACC_KEEPALIVE = "acc_keep_alive"
     /** 自动点击弹窗开关（2026-12-17，默认关）：打开 = 只点白名单两个弹窗的「确定」；关闭 = 零探测 */
     const val KEY_POPUP_AUTO_CONFIRM = "popup_auto_confirm"
 
     // ==== 1.4.59：仪表卡片元素开关 + 像素级微调（用户口述需求）====
+    /** 1.5.9：状态显示卡片总开关（油耗/胎压/状态共用；音乐卡片不受影响） */
+    const val KEY_SHOW_STATUS_CARD = "card_show_status_card"
+    /** 1.5.9：保电/云辇/回收状态文字独立开关 */
+    const val KEY_SHOW_STATUS = "card_show_status"
     const val KEY_SHOW_OIL = "card_show_oil"        // 本次油耗
     const val KEY_SHOW_ELEC = "card_show_elec"      // 本次电耗
     const val KEY_SHOW_TOTAL = "card_show_total"    // 综合油耗
@@ -112,6 +116,14 @@ object GesturePrefs {
     // ==== 1.4.59：卡片元素开关与偏移（1.4.163：当前位置已吸收进绘制基准，偏移默认 0）====
     // 卡片开关用 commit() 同步落盘：全关后进程若被系统/看门狗杀掉，重启时必须仍是“关”，
     // 不能让 apply() 的异步写丢失，否则 MainActivity.onCreate 会把旧值又写成 flag=1。
+    // 1.5.9：状态显示卡片总开关 + 状态文字独立开关。与元素开关一致用 commit() 同步落盘，
+    // 避免进程被系统/看门狗杀掉后重启又把「总开关关」读回开。
+    var showStatusCard: Boolean
+        get() = sp.getBoolean(KEY_SHOW_STATUS_CARD, true)
+        set(v) { sp.edit().putBoolean(KEY_SHOW_STATUS_CARD, v).commit() }
+    var showStatus: Boolean
+        get() = sp.getBoolean(KEY_SHOW_STATUS, true)
+        set(v) { sp.edit().putBoolean(KEY_SHOW_STATUS, v).commit() }
     var showOil: Boolean
         get() = sp.getBoolean(KEY_SHOW_OIL, true)
         set(v) { sp.edit().putBoolean(KEY_SHOW_OIL, v).commit() }
@@ -190,8 +202,8 @@ object GesturePrefs {
         set(v) { sp.edit().putBoolean(KEY_GRANT_DONE, v).apply() }
 
     /**
-     * 1.5.6beta7.16：熄火功能保活，默认关。
-     * 打开后 ACC OFF 时主进程内持锁不睡、压回背光、维持 Wi-Fi/定位；
+     * 1.5.6beta7.16：熄火保活，默认关。
+     * 打开后 ACC OFF 时主进程内持锁不睡、压回背光、按网络状态自适应唤醒；
      * 同步落盘（commit），避免进程被杀重启后开关与实际保活状态对不上。
      */
     var accKeepalive: Boolean
@@ -285,8 +297,10 @@ object GesturePrefs {
 
     /** 主进程在卡片总开关变化时调用；:guard 与 shell 看门狗读这个值，不依赖跨进程 SP 缓存 */
     fun writeCardFlag(ctx: Context) {
-        val any = clusterEnabled &&
-            (showOil || showElec || showTotal || showTyre || showMusic)
+        val any = clusterEnabled && (
+            (showStatusCard && (showOil || showElec || showTotal || showTyre || showStatus)) ||
+            showMusic
+        )
         val value = if (any) "1" else "0"
         runCatching {
             java.io.File(ctx.filesDir, CARD_ANY_FLAG_FILE).writeText(value)

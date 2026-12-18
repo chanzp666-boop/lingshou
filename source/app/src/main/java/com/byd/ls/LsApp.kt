@@ -155,7 +155,7 @@ class LsApp : Application() {
         ShellManager.warmup(this)
         // 60s 健康采样环：只写系统侧事实（窗口数/绑定/通道/卡片），并负责第一层自愈
         if (isMainProcess()) com.byd.ls.service.HealthMonitor.start(this)
-        // 1.5.6beta7.16：熄火功能保活（开关打开才启动；ACC OFF 时持锁/压背光/网络维持）
+        // 1.5.6beta7.16：熄火保活（开关打开才启动；ACC OFF 时持锁/压背光/自适应唤醒）
         if (isMainProcess() && GesturePrefs.accKeepalive) com.byd.ls.service.AccKeepAlive.start(this)
         // 2026-12-17：自动点击弹窗（开关打开才启动轮询；关闭时零开销）
         if (isMainProcess()) com.byd.ls.service.PopupAutoConfirm.init(this)

@@ -5,11 +5,20 @@ Android 10 车机应用：主屏全屏手势 + 仪表屏自绘卡片（油耗/�
 
 ## 版本
 
-- `versionCode 2701` / `versionName 1.5.8`
+- `versionCode 2702` / `versionName 1.5.9`
 - 运行时主进程名 `com.byd.ls`（与包名一致）；`applicationInfo.processName=com.byd.autovideo` 仅用于 quickboot `AccOffWhite` 白名单匹配。
 - `LocalActionReceiver` 不导出，`RestartReceiver` 只接收 `com.byd.ls.action.RESTART`。
 - 保留 `WAKE_LOCK`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 权限，保持与历史公开版一致。
 - 公开源码中 ADB 命令、无障碍组件、仪表卡片、通知监听、守护进程均按 `com.byd.ls` / `com.byd.autovideo` 解析。
+
+## 1.5.9 车辆信息卡片 / 状态元素开关 / 回收强度 / 自适应熄火保活
+
+- **车辆信息卡片**：仪表页右列原「油耗卡片」+「胎压卡片」合并为一张「车辆信息卡片」，新增卡片总开关；综合油耗、本次油耗、本次电耗、胎压、状态文字各自独立开关。
+- **状态元素**：新增「状态元素（油耗/胎压/状态文字 的颜色·大小·粗细·描边）」统一入口；状态文字与油耗/胎压解耦，单独关闭状态不影响油耗与胎压。
+- **回收强度**：接入 `Setting.SET_DR_ENERGY_FB`、`OPERATION_MODE`、`INSTRUMENT_MODE` 三路候选，按顺序取首个有效值，状态行显示「回收标准 / 回收较大」；回收值变化会触发静态层重建。
+- **自适应熄火保活**：ACC OFF 后按 20s→60s→120s 退避唤醒；网络恢复即拉活，装了 Tailscale（`com.tailscale.ipn`）时等待 `tun0` 在线，未安装则只按网络状态放宽；去掉强制开 Wi-Fi/定位。设置页「熄火功能保活」改为「熄火保活」。
+- **设置页 UI**：状态卡片标题改为「车辆信息卡片」；油耗上下移动按钮移到文字下方左对齐；修复熄火保活开关被裁切、与上方开关不对齐。
+- 构建验证：JDK 17，`testReleaseUnitTest` **BUILD SUCCESSFUL**；**194 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；`clean assembleRelease` 通过；APK `versionCode=2702`、`versionName=1.5.9`；公开证书 SHA-256 与旧公开包一致；本轮仅静态核对不装车。
 
 ## 1.5.8 进程身份优化
 

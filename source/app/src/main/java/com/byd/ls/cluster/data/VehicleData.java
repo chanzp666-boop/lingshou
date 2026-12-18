@@ -85,6 +85,10 @@ public class VehicleData {
         h = 31 * h + liveCode(nChargeGun);
         h = 31 * h + liveCode(nSocSave);
         h = 31 * h + liveCode(nSuspension);
+        // 回收强度 0 是有效值（标准），不能用 liveCode 把 0 吃掉
+        h = 31 * h + Math.round(nRecycleOpMode);
+        h = 31 * h + Math.round(nRecycleInstrMode);
+        h = 31 * h + Math.round(nRecycleFb);
         h = 31 * h + liveCode(nTyreLF); h = 31 * h + liveCode(nTyreRF);
         h = 31 * h + liveCode(nTyreLB); h = 31 * h + liveCode(nTyreRB);
         h = 31 * h + liveCode(nTyreTempLF); h = 31 * h + liveCode(nTyreTempRF);
@@ -131,7 +135,7 @@ public class VehicleData {
                             appliedFidAt = fs.at;
                             applyFidSnapshot(fs);
                         }
-                        refreshAdas();
+                        if (FeatureGate.adas()) refreshAdas();
                     } catch (Throwable t) {
                         ClusterDebug.e("CLUSTERLAB", "fid FAIL " + t);
                     }
@@ -180,7 +184,7 @@ public class VehicleData {
      * 只覆盖有效值；云辇读不到时保留上次有效值，由绘制层决定是否隐藏。
      */
     public static void refreshAdas() {
-        if (!FeatureGate.card() || !FeatureGate.tyre()) return;
+        if (!FeatureGate.card() || !FeatureGate.adas()) return;
         // 1.5.4.22：保电/云辇改事件驱动；这里只保证监听已挂上，不再读 FID。
         android.content.Context ctx = com.byd.ls.LsApp.appContext();
         if (ctx != null) com.byd.ls.shell.BydDirect.registerAdasListener(ctx);
@@ -188,6 +192,7 @@ public class VehicleData {
 
     /** BYDAuto charging/setting 推送：保电 1/2、云辇 1/2，直接更新并重绘。 */
     public static void onAdasEvent(int ev, double value) {
+        if (!FeatureGate.adas()) return;
         boolean changed = false;
         if (ev == 1186988086 && value >= 1 && value <= 2 && nSocSave != value) {
             nSocSave = value;
@@ -223,7 +228,8 @@ public class VehicleData {
                     + " hv=" + s.value("hvVoltage") + " ins=" + s.value("insulationKohm")
                     + " in/out=" + s.value("insideTemp") + "/" + s.value("exteriorTemp")
                     + " gun=" + s.value("chargeGunState")
-                    + " socSave=" + s.value("socSaveMode") + " susp=" + s.value("suspensionMode"));
+                    + " socSave=" + s.value("socSaveMode") + " susp=" + s.value("suspensionMode")
+                    + " rec=" + s.value("recycleFb") + "/" + s.value("driveMode") + "/" + s.value("workMode"));
         }
         double v;
         // 胎压四轮只能有一个源：迪加锁定后，FID 映射表这条线一律不写。
@@ -239,8 +245,14 @@ public class VehicleData {
         v = s.value("soc");               if (!Double.isNaN(v)) nSoc = v;
         // 1.4.156：保电开关/云辇模式只接受枚举范围内的值，-1/255 这类哨兵不覆盖已有有效值。
         // 事件已接管后，整表 FID 只负责首次填充，不能反覆盖新事件。
-        v = s.value("socSaveMode");       if (nSocSave < 0 && !Double.isNaN(v) && v >= 0 && v <= 3) nSocSave = v;
-        v = s.value("suspensionMode");    if (nSuspension < 0 && !Double.isNaN(v) && v >= 1 && v <= 2) nSuspension = v;
+        if (FeatureGate.adas()) {
+            v = s.value("socSaveMode");       if (nSocSave < 0 && !Double.isNaN(v) && v >= 0 && v <= 3) nSocSave = v;
+            v = s.value("suspensionMode");    if (nSuspension < 0 && !Double.isNaN(v) && v >= 1 && v <= 2) nSuspension = v;
+            // 回收没有事件通道，只能靠快照；这里必须允许覆盖（1.5.6beta7.3 实车复现过只取首次值不更新）。
+            v = s.value("driveMode");         if (nRecycleOpMode < 0 && !Double.isNaN(v) && v >= 0 && v <= 15) nRecycleOpMode = v;
+            v = s.value("workMode");          if (nRecycleInstrMode < 0 && !Double.isNaN(v) && v >= 0 && v <= 15) nRecycleInstrMode = v;
+            v = s.value("recycleFb");         if (!Double.isNaN(v) && v >= 0 && v <= 15) nRecycleFb = v;
+        }
         v = s.value("evRangeKm");         if (!Double.isNaN(v)) nRange = v;
         v = s.value("insideTemp");        if (!Double.isNaN(v)) nInsideTemp = v;
         v = s.value("exteriorTemp");      if (!Double.isNaN(v)) nExteriorTemp = v;
@@ -286,6 +298,8 @@ public class VehicleData {
     public static volatile double nLowVolt = -1, nHighVolt = -1, nCurrent = -1, nRemainPower = -1, nSoc = -1;
     /** 1.4.156：SOC 保电开关（1009:1186988086）与云辇 C 模式（1023:938475528）。-1 = 未知。 */
     public static volatile double nSocSave = -1, nSuspension = -1;
+    /** 1.5.9：能量回收强度候选三条，按 SET_DR_ENERGY_FB → OPERATION_MODE → INSTRUMENT_MODE 取第一个有效值。 */
+    public static volatile double nRecycleOpMode = -1, nRecycleInstrMode = -1, nRecycleFb = -1;
 
     /** 保电开关实读 2=强制、1=智能；语义未确认时宁可不显示，避免把哨兵当状态。 */
     public static String socSaveLabel() {
@@ -298,6 +312,20 @@ public class VehicleData {
     public static String suspensionLabel() {
         if (nSuspension == 1) return "云辇舒适";
         if (nSuspension == 2) return "云辇运动";
+        return "";
+    }
+
+    /**
+     * 能量回收强度文案（用户 2026-12-14 定稿：只两个词——「回收标准」「回收较大」）。
+     *
+     * 三条候选都还没在实车定标，先按「SET_DR_ENERGY_FB → OPERATION_MODE → INSTRUMENT_MODE」
+     * 顺序取第一个有效值；0/1 视为标准、2 视为较大，其它值一律不显示（用错值比不显示更糟）。
+     */
+    public static String recycleLabel() {
+        double v = nRecycleFb >= 0 ? nRecycleFb
+                : (nRecycleOpMode >= 0 ? nRecycleOpMode : nRecycleInstrMode);
+        if (v == 0 || v == 1) return "回收标准";
+        if (v == 2) return "回收较大";
         return "";
     }
 
@@ -694,6 +722,10 @@ public class VehicleData {
             case 1246797860: nTyreTempRF = raw; break;
             case 1246797872: nTyreTempLB = raw; break;
             case 1246797884: nTyreTempRB = raw; break;
+            // 1.5.9：能量回收强度三条候选（快照没有时由原生事件兜底）。
+            case 555745294:  nRecycleOpMode = raw; break;               // Energy.ENERGY_OPERATION_MODE
+            case 874512420:  nRecycleInstrMode = raw; break;            // Energy.ENERGY_MODE_INSTRUMENT
+            case 873463842:  nRecycleFb = raw; break;                   // Setting.SET_DR_ENERGY_FB
             case 1032871984: nElecTotal = hasD ? dval : raw / 10.0; break; // TOTAL_ELEC_CONSUMPTION（dval=5396.5）
             // 1.4.53：**删掉** 1020264488 → nTyreLF 的映射。
             // 该事件是 tyre 设备的 dval（29.0/30.0，×10 后 290/300），与 instrument 的 LF

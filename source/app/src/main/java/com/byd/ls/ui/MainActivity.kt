@@ -200,7 +200,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 1.4.146：所有卡片都按手势页的半宽卡排，两列向下：
-        //   左列：仪表卡片、音乐；右列：油耗、胎压。高度更均衡，也没有全宽卡打断节奏。
+        //   左列：仪表卡片、音乐；右列：车辆信息卡片（油耗/胎压/状态）。高度更均衡，也没有全宽卡打断节奏。
         val grid = android.widget.LinearLayout(this)
         grid.orientation = android.widget.LinearLayout.HORIZONTAL
         val left = android.widget.LinearLayout(this)
@@ -213,32 +213,29 @@ class MainActivity : AppCompatActivity() {
 
         if (cand != null && !risky) left.addView(cand)
 
-        val fuel = cardBox()
-        fuel.addView(sectionTitle("油耗卡片"))
-        // 1.4.161：元素设置提到最上（按钮在上、小字在下），三个显示开关连排
-        fuel.addView(elementRow("油耗元素（标题/数值/单位 的颜色·大小·粗细·描边）",
-            arrayOf("cap", "num", "unit")))
-        fuel.addView(switchRow("综合油耗", { GesturePrefs.showTotal }) { GesturePrefs.showTotal = it })
-        fuel.addView(switchRow("本次油耗", { GesturePrefs.showOil }) { GesturePrefs.showOil = it })
-        fuel.addView(switchRow("本次电耗", { GesturePrefs.showElec }) { GesturePrefs.showElec = it })
-        fuel.addView(nudgeRow("油耗栏上下移动（每次 4px）",
+        // 1.5.9：油耗/胎压/状态收进一张「车辆信息卡片」，一个总开关 + 元素开关。
+        // 仪表上是否合成一张卡由卡片绘制决定；公开版不移植 ADAS 组合卡，仍按旧分散布局绘制。
+        val status = cardBox()
+        status.addView(sectionTitleSwitch("车辆信息卡片", { GesturePrefs.showStatusCard }) { GesturePrefs.showStatusCard = it })
+        status.addView(elementRow("状态元素（油耗/胎压/状态文字 的颜色·大小·粗细·描边）",
+            arrayOf("cap", "num", "unit", "tnum", "tunit", "adas")))
+        status.addView(switchRow("综合油耗", { GesturePrefs.showTotal }) { GesturePrefs.showTotal = it })
+        status.addView(switchRow("本次油耗", { GesturePrefs.showOil }) { GesturePrefs.showOil = it })
+        status.addView(switchRow("本次电耗", { GesturePrefs.showElec }) { GesturePrefs.showElec = it })
+        status.addView(switchRow("显示胎压", { GesturePrefs.showTyre }) { GesturePrefs.showTyre = it })
+        status.addView(switchRow("显示状态（保电/云辇/回收）", { GesturePrefs.showStatus }) { GesturePrefs.showStatus = it })
+        status.addView(nudgeRow("油耗栏上下移动（每次 4px）",
             onUp = { GesturePrefs.fuelDy -= 4 }, onDown = { GesturePrefs.fuelDy += 4 },
             label = { "上下偏移 " + GesturePrefs.fuelDy + " px" }))
-        right.addView(fuel)
-
-        val tyre = cardBox()
-        // 1.4.161：开关并入标题栏，不再显示「显示胎压」副标题
-        tyre.addView(sectionTitleSwitch("胎压卡片", { GesturePrefs.showTyre }) { GesturePrefs.showTyre = it })
-        tyre.addView(elementRow("胎压/ADAS 状态（颜色·大小·粗细·描边）",
-            arrayOf("tnum", "tunit", "adas")))
-        tyre.addView(nudge4Row("保电/云辇状态位置（每次 4px）",
+        status.addView(nudge4Row("保电/云辇状态位置（每次 4px）",
             onL = { GesturePrefs.adasDx -= 4 }, onR = { GesturePrefs.adasDx += 4 },
             onU = { GesturePrefs.adasDy -= 4 }, onD = { GesturePrefs.adasDy += 4 },
             label = { "左右 " + GesturePrefs.adasDx + " px · 上下 " + GesturePrefs.adasDy + " px" }))
-        tyre.addView(nudge4Row("胎压位置（每次 4px）",
+        status.addView(nudge4Row("胎压位置（每次 4px）",
             onL = { GesturePrefs.tyreDx -= 4 }, onR = { GesturePrefs.tyreDx += 4 },
             onU = { GesturePrefs.tyreDy -= 4 }, onD = { GesturePrefs.tyreDy += 4 },
             label = { "左右 " + GesturePrefs.tyreDx + " px · 上下 " + GesturePrefs.tyreDy + " px" }))
+        right.addView(status)
 
         val music = cardBox()
         // 1.4.161：改名「音乐卡片」，开关并入标题栏，不再显示「显示音乐窗口」副标题
@@ -254,7 +251,6 @@ class MainActivity : AppCompatActivity() {
             onU = { GesturePrefs.musicSmallDy -= 4 }, onD = { GesturePrefs.musicSmallDy += 4 },
             label = { "左右 " + GesturePrefs.musicSmallDx + " px · 上下 " + GesturePrefs.musicSmallDy + " px" }))
         left.addView(music)
-        right.addView(tyre)
 
         col.addView(grid)
 
@@ -439,6 +435,9 @@ class MainActivity : AppCompatActivity() {
         if (!com.byd.ls.cluster.FeatureGate.card() || !com.byd.ls.cluster.FeatureGate.fuel()) {
             com.byd.ls.shell.BydDirect.unregisterStatisticListener()
         }
+        if (!com.byd.ls.cluster.FeatureGate.card() || !com.byd.ls.cluster.FeatureGate.adas()) {
+            com.byd.ls.shell.BydDirect.unregisterAdasListener()
+        }
     }
     private fun switchRow(name: String, get: () -> Boolean, onChange: (Boolean) -> Unit): android.view.View {
         val row = android.widget.LinearLayout(this)
@@ -474,13 +473,12 @@ class MainActivity : AppCompatActivity() {
         box.addView(tv)
         val row = android.widget.LinearLayout(this)
         row.orientation = android.widget.LinearLayout.HORIZONTAL
-        row.gravity = android.view.Gravity.CENTER_VERTICAL
-        row.setPadding(0, dp(6), 0, 0)
         val state = android.widget.TextView(this)
         state.text = label()
         state.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
         state.setTextColor(uiColor(R.color.text_secondary))
-        row.addView(state, android.widget.LinearLayout.LayoutParams(0, -1, 1f))
+        state.setPadding(0, dp(2), 0, dp(8))
+        box.addView(state)
         fun btn(t: String, f: () -> Unit) {
             val bt = android.widget.Button(this)
             bt.text = t
@@ -494,7 +492,7 @@ class MainActivity : AppCompatActivity() {
                 com.byd.ls.cluster.ui.CardActivity.refreshNow()
             }
             val lp = android.widget.LinearLayout.LayoutParams(dp(64), dp(52))
-            lp.marginStart = dp(8)
+            lp.marginEnd = dp(8)
             row.addView(bt, lp)
         }
         btn("▲", onUp); btn("▼", onDown)

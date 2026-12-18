@@ -15,14 +15,34 @@ public final class FeatureGate {
         return GesturePrefs.INSTANCE;
     }
 
-    public static boolean fuel() {
-        return p().getShowTotal() || p().getShowOil() || p().getShowElec();
-    }
-
-    public static boolean tyre() {
+    /** 状态显示卡片总开关（油耗/胎压/状态共用；音乐卡片不受影响）。 */
+    public static boolean statusCard() {
         // 纯 JVM 单测可能没走 GesturePrefs.init；此时按默认开处理，避免解析事件时抛未初始化异常。
         try {
-            return p().getShowTyre();
+            return p().getShowStatusCard();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    /** 油耗元素：受状态显示卡片总开关门控。 */
+    public static boolean fuel() {
+        return statusCard() && (p().getShowTotal() || p().getShowOil() || p().getShowElec());
+    }
+
+    /** 胎压元素：受状态显示卡片总开关门控。 */
+    public static boolean tyre() {
+        try {
+            return statusCard() && p().getShowTyre();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    /** 保电/云辇/回收状态元素：受状态显示卡片总开关门控。 */
+    public static boolean adas() {
+        try {
+            return statusCard() && p().getShowStatus();
         } catch (Throwable ignored) {
             return true;
         }
@@ -32,12 +52,12 @@ public final class FeatureGate {
         return p().getShowMusic();
     }
 
-    /** 油耗/胎压任一需要车辆数据。 */
+    /** 油耗/胎压/状态任一需要车辆数据。 */
     public static boolean vehicle() {
-        return fuel() || tyre();
+        return fuel() || tyre() || adas();
     }
 
-    /** 整个仪表窗口是否需要存在。 */
+    /** 整个仪表窗口是否需要存在。音乐独立；状态卡片需至少一个元素开启。 */
     public static boolean card() {
         return p().getClusterEnabled() && (vehicle() || music());
     }

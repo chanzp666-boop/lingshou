@@ -1,6 +1,6 @@
 # 版本历史与踩坑记录（公开版）
 
-> 本文只记录**公开仓**的版本线：`1.5-public`（2690）到当前 `1.5.8`（2701）。
+> 本文只记录**公开仓**的版本线：`1.5-public`（2690）到当前 `1.5.9`（2702）。
 >
 > 逐版完整发布记录见 `CHANGELOG.md`；本文按版本补「做了什么 / 遇到什么坑 / 怎么收口」，方便升级和回溯。
 
@@ -8,12 +8,12 @@
 
 | 项 | 值 |
 |---|---|
-| 当前公开版 | `1.5.8` / versionCode `2701` |
+| 当前公开版 | `1.5.9` / versionCode `2702` |
 | 包名 | `com.byd.ls` |
 | 签名 | 独立公开 release 证书，证书 SHA-256 `3920e540903d9be162d43c534c5cb8d0fc7c611c07d5036fd6e0176661780843` |
-| 当前 APK | `apk/lingshou-1.5.8.apk`，1,631,887 B |
-| SHA-256 | `d7bf8331aa84487b66fc740bac549e46ad7adb065df5cdf4481e78a7b933611c` |
-| 升级 | 已装 `1.5.7` / 2700 及更早公开版可直接覆盖升级 |
+| 当前 APK | `apk/lingshou-1.5.9.apk`，1,635,979 B |
+| SHA-256 | `db65cc6fe3a69f8868773c7b14551d19ec71552fa7cff771eabd57e41624541a` |
+| 升级 | 已装 `1.5.8` / 2701 及更早公开版可直接覆盖升级 |
 | 许可 | PolyForm Noncommercial License 1.0.0；仅限非商业使用 |
 
 ---
@@ -22,6 +22,7 @@
 
 | 版本 | code | 日期 | 做了什么 | 坑 / 收口 |
 |---|---:|---|---|---|
+| 1.5.9 | 2702 | 2026-12-18 | 车辆信息卡片（油耗+胎压合并，总开关）；状态元素独立开关与统一样式入口；回收强度显示（三路候选取首个有效值）；自适应熄火保活（20/60/120s 退避、网络恢复拉活、Tailscale `tun0` 可选等待）；设置页标题与按钮对齐修复 | 全关仍写 flag=0，不拉空卡片；状态文字与油耗/胎压解耦但共用总开关；回收 0 是有效值不能用 liveCode 吃掉；没装 Tailscale 的机器只按网络状态放宽。194 tests / 0 failures / 0 errors / 2 skipped；lint 通过；仅静态核对不装车 |
 | 1.5.8 | 2701 | 2026-12-18 | 进程身份优化：运行时主进程回到 `com.byd.ls`，applicationInfo.processName 保留 `com.byd.autovideo` 走 AccOffWhite 白名单；全部组件显式 process；看门狗/native/adblib/helper 判活同步；去掉 15 字符前缀兜底 | 升级后旧看门狗按旧名判活，只会拉起不会强杀；App 启动按 sha256 自动替换。193 tests / 0 failures / 0 errors / 2 skipped；lint 通过；仅静态核对不装车 |
 | 1.5.7 | 2700 | 2026-12-18 | 卡片静止态按数据显示变化重绘 / 息屏不可见暂停；车辆数据常驻单线程 + 3s 油耗节流；FID 20 字段白名单 + 不可见跳过；看门狗热循环内建读取 + 巡检降频；样式写队列串行化；歌词当前句完整折行/超高缩字号；helper 导航拉起与 logcat 清理；熄火保活竞态修复；分块写文件校验加固 | 193 tests / 0 failures / 0 errors / 2 skipped；lint 通过；仅静态核对不装车 |
 | 1.5.6.2 | 2699 | 2026-12-17 | 设置页三标签（手势/仪表/设置）；打开 ADB 调试原生入口按多媒体版本分流；熄火功能保活（adblib uid2000 `service call power 9/37`）；自动点击弹窗（首击 100ms+重试 100ms、单点 330,308）；进程身份 `com.byd.autovideo`；压制小迪与 BYD 日志加固；adblib drain/AdbKeepAlive/stopNavWatch/CardHeal 修复 | UI：设置页第一行 ADB 授权｜打开 ADB 调试两列，下方维护卡与熄火保活卡整宽；ADB 手动授权路径 `connectForAuthorization`；178 tests / 0 failures / 0 errors / 2 skipped；lint 通过；仅静态核对不装车 |

@@ -792,9 +792,16 @@ public class CardActivity extends Activity {
                     + "|" + getWidth() + "x" + getHeight()
                     + "|nav:" + (FeatureGate.nav() && NavState.isNavigating())
                     + "|adas:" + Math.round(VehicleData.nSocSave) + "," + Math.round(VehicleData.nSuspension)
+                    // 1.5.9：状态行的回收段画在静态层，值变了必须能触发重建
+                    + "|rec:" + Math.round(VehicleData.nRecycleFb)
                     + "|" + colorKey()
                     // 只保留静态层真正绘制的内容；油耗数字已在 onDraw 直接绘制
-                    + "|el:" + com.byd.ls.config.GesturePrefs.INSTANCE.getShowTyre()
+                    + "|el:" + com.byd.ls.config.GesturePrefs.INSTANCE.getShowStatusCard()
+                    + "," + com.byd.ls.config.GesturePrefs.INSTANCE.getShowStatus()
+                    + "," + com.byd.ls.config.GesturePrefs.INSTANCE.getShowTotal()
+                    + "," + com.byd.ls.config.GesturePrefs.INSTANCE.getShowOil()
+                    + "," + com.byd.ls.config.GesturePrefs.INSTANCE.getShowElec()
+                    + "," + com.byd.ls.config.GesturePrefs.INSTANCE.getShowTyre()
                     + "," + com.byd.ls.config.GesturePrefs.INSTANCE.getShowMusic()
                     + "," + com.byd.ls.config.GesturePrefs.INSTANCE.getTyreDx() + "," + com.byd.ls.config.GesturePrefs.INSTANCE.getTyreDy()
                     + "," + com.byd.ls.config.GesturePrefs.INSTANCE.getMusicDx() + "," + com.byd.ls.config.GesturePrefs.INSTANCE.getMusicDy()
@@ -835,7 +842,7 @@ public class CardActivity extends Activity {
                 ClusterDebug.w("CLUSTERLAB-NAV", "界面重排: " + (nav ? "小窗(导航中)" : "大窗(未导航)"));
             }
             if (FeatureGate.vehicle()) VehicleData.refresh(getContext());
-            if (FeatureGate.tyre()) VehicleData.refreshAdas();
+            if (FeatureGate.adas()) VehicleData.refreshAdas();
             resolveNight();
             ensureStatic();
             boolean hasClip = cv.getClipBounds(clipRect);
@@ -949,21 +956,33 @@ public class CardActivity extends Activity {
         }
 
         /**
-         * 1.4.161：状态水平居中 ADAS 卡片，位于卡片上沿之外；四向微调保持。
-         * 数据：1009:1186988086 保电开关、1023:938475528 云辇 C；
-         * 云辇读不到（车型没有云辇）时自动省略，保电继续显示。
+         * 1.5.9：状态水平居中 ADAS 卡片，位于卡片上沿之外；四向微调保持。
+         * 数据：1009:1186988086 保电开关、1023:938475528 云辇 C、1023:873463842 回收强度；
+         * 任一读不到时自动省略，其余继续显示。
          */
         private void drawAdasStatus(Canvas cv) {
-            if (!FeatureGate.tyre()) return;
-            String save = VehicleData.socSaveLabel();
-            String susp = VehicleData.suspensionLabel();
-            if (save.isEmpty() && susp.isEmpty()) return;
-            String text = save.isEmpty() ? susp : (susp.isEmpty() ? save : save + " | " + susp);
+            if (!FeatureGate.adas()) return;
+            String text = adasStatusLine();
+            if (text.isEmpty()) return;
             float size = ClusterStyle.size("adas");
             // 1.4.163：基础锚点已含用户当前位置；偏移 0 即当前位置；字号默认 28
             styleText(cv, text, (SL + SR) / 2f + 576f + com.byd.ls.config.GesturePrefs.INSTANCE.getAdasDx(),
                     ST - 12f + 116f + com.byd.ls.config.GesturePrefs.INSTANCE.getAdasDy(), size, el("adas"),
                     Paint.Align.CENTER, tfFor("adas"), "adas");
+        }
+
+        /** 状态行（保电 / 云辇 / 回收）文案集中一处，避免绘制与开关两处分叉。 */
+        private String adasStatusLine() {
+            String a = VehicleData.socSaveLabel();
+            String b = VehicleData.suspensionLabel();
+            String c = VehicleData.recycleLabel();
+            StringBuilder sb = new StringBuilder();
+            for (String s : new String[]{a, b, c}) {
+                if (s == null || s.isEmpty()) continue;
+                if (sb.length() > 0) sb.append("  |  ");
+                sb.append(s);
+            }
+            return sb.toString();
         }
 
         /**

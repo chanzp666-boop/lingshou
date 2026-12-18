@@ -25,6 +25,8 @@ class FeatureGateTest {
         GesturePrefs.init(RuntimeEnvironment.getApplication())
         GesturePrefs.clusterEnabled = true
         GesturePrefs.projectionFullOnBoot = false
+        GesturePrefs.showStatusCard = true
+        GesturePrefs.showStatus = false
         GesturePrefs.showOil = false
         GesturePrefs.showElec = false
         GesturePrefs.showTotal = false
@@ -51,6 +53,24 @@ class FeatureGateTest {
         GesturePrefs.showElec = true
         assertTrue(FeatureGate.fuel())
         assertTrue(FeatureGate.vehicle())
+    }
+
+    @Test
+    fun `status master gates fuel tyre status but not music`() {
+        GesturePrefs.showTotal = true
+        GesturePrefs.showTyre = true
+        GesturePrefs.showStatus = true
+        assertTrue(FeatureGate.adas())
+        assertTrue(FeatureGate.vehicle())
+        GesturePrefs.showStatusCard = false
+        assertFalse(FeatureGate.fuel())
+        assertFalse(FeatureGate.tyre())
+        assertFalse(FeatureGate.adas())
+        assertFalse(FeatureGate.vehicle())
+        assertFalse(FeatureGate.card())
+        GesturePrefs.showMusic = true
+        assertTrue(FeatureGate.card())
+        assertTrue(FeatureGate.music())
     }
 
     @Test

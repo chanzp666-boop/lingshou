@@ -186,7 +186,7 @@ object FidDirect {
     /**
      * 1.5.7：只轮询本进程实际消费的字段。全表 140 条里大部分是历史探测项，
      * 每 3s 全读会为无效项逐个触发 txn5/7 回退，白占 LsFidPoll。
-     * 新增消费字段时必须同步加入 POLL_NAMES（发版前用日志 n=xx/20 复核）。
+     * 新增消费字段时必须同步加入 POLL_NAMES（发版前用日志 n=xx/23 复核）。
      */
     private val POLL_NAMES = setOf(
         "soc", "socCharging", "socSaveMode",
@@ -195,7 +195,7 @@ object FidDirect {
         "hvVoltage", "insulationKohm", "chargeGunState",
         "insideTemp", "exteriorTemp",
         "tirePressFL", "tirePressFR", "tirePressRL", "tirePressRR",
-        "suspensionMode",
+        "driveMode", "workMode", "suspensionMode", "recycleFb",
     )
 
     private val pollAddrKeys: Set<String> by lazy {

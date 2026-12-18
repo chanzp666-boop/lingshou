@@ -2,19 +2,20 @@
 
 > **非商业许可**：本仓库采用 **PolyForm Noncommercial License 1.0.0**，仅允许个人学习、研究、测试等非商业用途；禁止销售、付费分发、商业产品/服务集成。商业使用需另行取得作者书面授权。完整条款见 [LICENSE](LICENSE)。
 
-DiLink 4.0（Android 10）车机应用：主屏全屏手势 + 仪表屏自绘卡片（油耗/胎压/歌词）+ 三指空调控制。
+DiLink 4.0（Android 10）车机应用：主屏全屏手势 + 仪表屏自绘卡片（车辆信息/歌词）+ 三指空调控制。
 单 APK，不改系统 App，不依赖 root/Shizuku；特权操作走内置 adblib → `127.0.0.1:5555` 的 uid 2000 shell。
 
 这是公开专用仓库，**历史 Release 只增不删**：
 
-- 公开包：`com.byd.ls` / `versionCode 2701` / `versionName 1.5.8`
+- 公开包：`com.byd.ls` / `versionCode 2702` / `versionName 1.5.9`
 - 公开版使用独立 release 证书签名
 
-> 首次安装直接安装 APK；已装 1.5.7 及更早公开版可直接升级到 1.5.8。
+> 首次安装直接安装 APK；已装 1.5.8 及更早公开版可直接升级到 1.5.9。
 
 ## 下载
 
-- `apk/lingshou-1.5.8.apk` — 1.5.8 公开版
+- `apk/lingshou-1.5.9.apk` — 1.5.9 公开版
+- `apk/lingshou-1.5.8.apk` — 1.5.8 历史版本（保留）
 - `apk/lingshou-1.5.7.apk` — 1.5.7 历史版本（保留）
 - `apk/lingshou-1.5.6.2.apk` — 1.5.6.2 历史版本（保留）
 - `apk/lingshou-1.5.4.46.apk` — 1.5.4.46 历史版本（保留）
@@ -26,10 +27,19 @@ DiLink 4.0（Android 10）车机应用：主屏全屏手势 + 仪表屏自绘卡
 | 项 | 值 |
 |---|---|
 | 包名 | `com.byd.ls` |
-| versionCode / versionName | `2701` / `1.5.8` |
-| 大小 | 1,631,887 B |
-| SHA-256 | `d7bf8331aa84487b66fc740bac549e46ad7adb065df5cdf4481e78a7b933611c` |
+| versionCode / versionName | `2702` / `1.5.9` |
+| 大小 | 1,635,979 B |
+| SHA-256 | `db65cc6fe3a69f8868773c7b14551d19ec71552fa7cff771eabd57e41624541a` |
 | 签名 | 独立公开 release 证书，证书 SHA-256 `3920e540903d9be162d43c534c5cb8d0fc7c611c07d5036fd6e0176661780843` |
+
+## 1.5.9 车辆信息卡片 / 状态元素开关 / 回收强度 / 自适应熄火保活
+
+- **车辆信息卡片**：仪表页右列原「油耗卡片」+「胎压卡片」合并为一张「车辆信息卡片」，新增卡片总开关；综合油耗、本次油耗、本次电耗、胎压、状态文字各自独立开关。
+- **状态元素**：新增「状态元素（油耗/胎压/状态文字 的颜色·大小·粗细·描边）」统一入口；状态文字与油耗/胎压解耦，单独关闭状态不影响油耗与胎压。
+- **回收强度**：接入 `Setting.SET_DR_ENERGY_FB`、`OPERATION_MODE`、`INSTRUMENT_MODE` 三路候选，按顺序取首个有效值，状态行显示「回收标准 / 回收较大」；回收值变化会触发静态层重建。
+- **自适应熄火保活**：ACC OFF 后按 20s→60s→120s 退避唤醒；网络恢复即拉活，装了 Tailscale（`com.tailscale.ipn`）时等待 `tun0` 在线，未安装则只按网络状态放宽；去掉强制开 Wi-Fi/定位。设置页「熄火功能保活」改为「熄火保活」。
+- **设置页 UI**：状态卡片标题改为「车辆信息卡片」；油耗上下移动按钮移到文字下方左对齐；修复熄火保活开关被裁切、与上方开关不对齐。
+- 构建验证：JDK 17，`testReleaseUnitTest` **BUILD SUCCESSFUL**；**194 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；`clean assembleRelease` 通过；APK `versionCode=2702`、`versionName=1.5.9`；公开证书 SHA-256 与旧公开包一致；本轮仅静态核对不装车。
 
 ## 1.5.8 进程身份优化
 

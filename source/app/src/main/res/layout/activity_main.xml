@@ -431,6 +431,7 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <LinearLayout
@@ -443,7 +444,7 @@
                             style="@style/CardTitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="熄火功能保活" />
+                            android:text="熄火保活" />
 
                         <TextView
                             android:id="@+id/tv_acc_keepalive_hint"
@@ -451,7 +452,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="8dp"
-                            android:text="熄火后保持车机网络与后台服务在线，停放耗电会增加" />
+                            android:text="熄火后保持网络与远程通道，停放耗电会增加" />
                     </LinearLayout>
 
                     <Switch
@@ -459,11 +460,8 @@
                         android:layout_width="wrap_content"
                         android:layout_height="@dimen/touch_min"
                         android:layout_marginStart="20dp"
-                        android:minWidth="96dp"
-                        android:scaleX="1.4"
-                        android:scaleY="1.4"
-                        android:thumbTextPadding="16dp"
-                        android:textColor="@color/text_primary" />
+                        android:scaleX="1.2"
+                        android:scaleY="1.2" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>

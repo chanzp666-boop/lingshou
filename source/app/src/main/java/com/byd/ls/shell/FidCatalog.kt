@@ -86,6 +86,7 @@ object FidCatalog {
         Fid("driveMode", 1006, 555745294, Kind.INT_ENUM, 1.0, 0.0, "Energy.ENERGY_OPERATION_MODE"),
         Fid("driveModeTarget", 1023, 255852712, Kind.INT_ENUM, 1.0, 0.0, "Setting.SETTING_TARGET_DRIVING_MODE"),
         Fid("workMode", 1006, 874512420, Kind.INT_ENUM, 1.0, 0.0, "Energy.ENERGY_MODE_INSTRUMENT"),
+        Fid("recycleFb", 1023, 873463842, Kind.INT_ENUM, 1.0, 0.0, "Setting.SET_DR_ENERGY_FB"),
         Fid("acDefrostFront", 1000, 1077936150, Kind.INT_ENUM, 1.0, 0.0, "Ac.AC_DEFROST_FRONT_STATE"),
         Fid("acWindMode", 1000, 1077936152, Kind.INT_ENUM, 1.0, 0.0, "Ac.AC_WIND_MODE"),
         Fid("acCtrlMode", 1000, 1077936146, Kind.INT_ENUM, 1.0, 0.0, "Ac.AC_CTRL_MODE"),
