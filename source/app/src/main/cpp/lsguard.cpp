@@ -100,7 +100,7 @@ static void append_log(const char *logFile, const char *line) {
 /**
  * 灵手**主进程**是否活着。
  *
- * 做法：扫 /proc/<pid>/cmdline，只认完全等于主进程名（com.byd.autovideo）且 UID 为本 App UID 的那一个。
+ * 做法：扫 /proc/<pid>/cmdline，只认完全等于主进程名（com.byd.ls）且 UID 为本 App UID 的那一个。
  * 1.5.4.44：以前匹配 "com.byd.ls" 或 "com.byd.ls:xxx"，主进程被杀、:guard 还在时
  * 也会判成“活着”，于是没人拉起，仪表卡片一直空着。:guard 单独由 GuardService 自证，
  * 不参与这里的判活。

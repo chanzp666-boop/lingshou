@@ -5,11 +5,19 @@ Android 10 车机应用：主屏全屏手势 + 仪表屏自绘卡片（油耗/�
 
 ## 版本
 
-- `versionCode 2700` / `versionName 1.5.7`
-- 主进程名 `com.byd.autovideo`（`android:process`，仅进程名伪装；包名仍 `com.byd.ls`）。
+- `versionCode 2701` / `versionName 1.5.8`
+- 运行时主进程名 `com.byd.ls`（与包名一致）；`applicationInfo.processName=com.byd.autovideo` 仅用于 quickboot `AccOffWhite` 白名单匹配。
 - `LocalActionReceiver` 不导出，`RestartReceiver` 只接收 `com.byd.ls.action.RESTART`。
 - 保留 `WAKE_LOCK`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 权限，保持与历史公开版一致。
 - 公开源码中 ADB 命令、无障碍组件、仪表卡片、通知监听、守护进程均按 `com.byd.ls` / `com.byd.autovideo` 解析。
+
+## 1.5.8 进程身份优化
+
+- 运行主进程名回到 `com.byd.ls`，与包名一致；`<application android:process="com.byd.autovideo">` 保留为 `applicationInfo.processName`，只用于 quickboot `AccOffWhite` 白名单匹配。
+- 所有组件（界面、仪表卡片、通知监听、手势、无障碍、开机/重启/心跳/本地广播、JobService）显式 `android:process="com.byd.ls"`，`:guard` 仍是 `com.byd.ls:guard`。
+- 看门狗、native 守护、adblib 判活、helper `--navwatch` 统一按 `com.byd.ls` 识别；不再依赖 16 字符进程名的 comm 截断兼容。
+- 从 1.5.7 及更早版本升级：App 首次启动会按脚本 sha256 自动换掉旧看门狗，无需手动清理。
+- 构建验证：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**193 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；APK `versionCode=2701`、`versionName=1.5.8`；公开证书 SHA-256 与旧公开包一致；本轮仅静态核对不装车。
 
 ## 1.5.7 性能与稳定性优化
 
@@ -109,7 +117,7 @@ export LS_PUBLIC_KEY_PASSWORD=...
 
 ```text
 app/src/main/java/com/byd/ls/
-├── ProcessIdentity.kt  主进程身份 com.byd.autovideo
+├── ProcessIdentity.kt  进程身份：运行时 com.byd.ls / 白名单 com.byd.autovideo
 ├── config/       GesturePrefs
 ├── service/      手势、边缘层、无障碍自愈、:guard 守护、卡片巡检、熄火保活、自动点击弹窗
 ├── shell/        adblib 通道、密钥、一键启动、看门狗安装、BydDirect、压制小迪、BYD 日志

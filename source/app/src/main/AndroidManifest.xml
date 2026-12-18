@@ -41,6 +41,8 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="true"
         tools:ignore="UnsupportedTvHardware" />
 
+    <!-- 保留 applicationInfo.processName=com.byd.autovideo 供 quickboot AccOffWhite 匹配；
+         所有组件显式 android:process="com.byd.ls"，实际运行主进程名与包名一致。 -->
     <application
         android:name=".LsApp"
         android:process="com.byd.autovideo"
@@ -57,6 +59,7 @@
         <!-- ===== 设置界面（仅用户主动点击才出现，开机自启绝不拉起它） ===== -->
         <activity
             android:name=".ui.MainActivity"
+            android:process="com.byd.ls"
             android:exported="true"
             android:launchMode="singleTask"
             android:excludeFromRecents="false"
@@ -74,6 +77,7 @@
         <!-- ===== 仪表卡片（display 1 自绘）：由一键启动 / 自愈用 am start-activity 指定 display 1 拉起 ===== -->
         <activity
             android:name=".cluster.ui.CardActivity"
+            android:process="com.byd.ls"
             android:exported="true"
             android:launchMode="singleTask"
             android:taskAffinity="com.byd.ls.cluster"
@@ -83,6 +87,7 @@
         <!-- ===== 仪表模块的通知监听：读媒体信息写 /sdcard/clusterlab_media.txt ===== -->
         <service
             android:name=".cluster.data.MediaListener"
+            android:process="com.byd.ls"
             android:exported="true"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
@@ -93,6 +98,7 @@
         <!-- ===== 手势监听服务（主进程，前台） ===== -->
         <service
             android:name=".service.GlobalGestureService"
+            android:process="com.byd.ls"
             android:exported="false"
             android:enabled="true"
             android:foregroundServiceType="dataSync"
@@ -101,6 +107,7 @@
         <!-- ===== 无障碍服务：IME 探测 + 导航/窗口事件 ===== -->
         <service
             android:name=".service.LsAccessibilityService"
+            android:process="com.byd.ls"
             android:exported="true"
             android:label="@string/accessibility_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -123,6 +130,7 @@
         <!-- ===== 开机广播：静默启动，不弹任何 UI ===== -->
         <receiver
             android:name=".receiver.BootReceiver"
+            android:process="com.byd.ls"
             android:exported="true"
             android:enabled="true"
             android:directBootAware="false">
@@ -146,6 +154,7 @@
         <!-- ===== 外部拉起入口：shell 看门狗 / native 守护用显式广播，避开 non-exported 限制 ===== -->
         <receiver
             android:name=".receiver.RestartReceiver"
+            android:process="com.byd.ls"
             android:exported="true"
             android:enabled="true">
             <intent-filter>
@@ -156,26 +165,31 @@
         <!-- 本地通知自愈 / 内部诊断 RPC：不导出，只接受本应用的显式组件调用 -->
         <receiver
             android:name=".receiver.LocalActionReceiver"
+            android:process="com.byd.ls"
             android:exported="false"
             android:enabled="true" />
 
         <!-- ===== JobScheduler 持久化兜底：重启后由 system_server 唤醒 ===== -->
         <service
             android:name=".service.BootJobService"
+            android:process="com.byd.ls"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- ===== 开机 3 分钟的一次性补拉（persisted，重启后仍在） ===== -->
         <service
             android:name=".service.BootAssistJob"
+            android:process="com.byd.ls"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- ===== AlarmManager 心跳兜底 ===== -->
         <receiver
             android:name=".receiver.HeartbeatReceiver"
+            android:process="com.byd.ls"
             android:exported="false"
             android:enabled="true" />
+
 
     </application>
     <!-- BYD 原生车辆接口（docs/11）：仅为读取仪表同源的油耗/里程/续航；

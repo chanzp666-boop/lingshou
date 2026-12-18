@@ -13,7 +13,7 @@
 
 新增与更新：
 
-- `app/src/main/java/com/byd/ls/ProcessIdentity.kt`：主进程身份 `com.byd.autovideo`；
+- `app/src/main/java/com/byd/ls/ProcessIdentity.kt`：运行时主进程 `com.byd.ls`，`applicationInfo.processName=com.byd.autovideo` 仅用于白名单；
 - `app/src/main/java/com/byd/ls/service/AccKeepAlive.kt`、`PopupAutoConfirm.kt`：熄火保活与自动点击弹窗；
 - `app/src/main/java/com/byd/ls/shell/XiaodiSwitch.kt`、`BydLogSwitch.kt`、`app/src/main/java/com/byd/ls/ui/DevToolsEntry.kt`：压制小迪、BYD 日志加固、打开 ADB 调试；
 - `app/src/main/java/com/byd/ls/receiver/LocalActionReceiver.kt`（不导出）：本地通知自愈动作；

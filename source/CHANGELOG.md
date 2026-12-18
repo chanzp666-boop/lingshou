@@ -1,3 +1,12 @@
+## 1.5.8（versionCode 2701，2026-12-18）—— 进程身份优化
+
+- **版本**：`versionCode 2701` / `versionName 1.5.8`；公开 code 2701 保证已装 1.5.7 / 2700 可覆盖升级。
+- **进程身份**：运行时主进程回到 `com.byd.ls`；`<application android:process="com.byd.autovideo">` 仅作为 `applicationInfo.processName` 供 quickboot `AccOffWhite` 匹配；所有组件显式 `android:process="com.byd.ls"`，`:guard` 保持 `com.byd.ls:guard`。
+- **判活适配**：`ProcessIdentity.MAIN_PROC=com.byd.ls`、`WHITELIST_APP_PROC=com.byd.autovideo`；看门狗、`lsguard.cpp`、`AdbManager`、helper `--navwatch` 全部同步；删除 15 字符前缀兜底。
+- **升级**：旧看门狗判活按旧名，只会尝试拉起不会强杀；App 启动按 sha256 自动替换为 1.5.8 脚本。
+- **构建/验证**：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**193 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；APK 1,631,887 B，sha256 `d7bf8331aa84487b66fc740bac549e46ad7adb065df5cdf4481e78a7b933611c`。
+- **产物**：`apk/lingshou-1.5.8.apk`；历史 `v1.5.7`、`v1.5.6.2`、`v1.5.4.46`、`v1.5.4.6`、`v1.5.3` 保留。
+
 ## 1.5.7（versionCode 2700，2026-12-18）—— 性能与稳定性优化
 
 - **版本**：`versionCode 2700` / `versionName 1.5.7`；公开 code 2700 保证已装 1.5.6.2 / 2699 可覆盖升级。

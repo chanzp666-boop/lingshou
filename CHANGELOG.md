@@ -2,6 +2,16 @@
 
 > 按版本看「做了什么 / 遇到什么坑 / 怎么收口」，见 [`VERSION_HISTORY.md`](VERSION_HISTORY.md)；本文件保留完整发布记录。
 
+## 1.5.8（versionCode 2701，2026-12-18）
+
+- **版本**：`versionCode 2701` / `versionName 1.5.8`；包名 `com.byd.ls`，独立公开 release 签名。公开 code 2701 保证已装 1.5.7 / 2700 及更早公开版可直接覆盖升级。
+- **进程身份**：实际运行主进程名回到 `com.byd.ls`，与包名一致；`<application android:process="com.byd.autovideo">` 保留为 `applicationInfo.processName`，只用于 quickboot `AccOffWhite` 白名单匹配。所有组件显式 `android:process="com.byd.ls"`，`:guard` 仍为 `com.byd.ls:guard`。
+- **判活同步**：看门狗 `MAIN_PROC`、native `lsguard` 判活、adblib `mainPids`、helper `--navwatch` 全部改按 `com.byd.ls`；去掉 16 字符 comm 截断的 15 字符前缀兜底。
+- **升级兼容**：从 1.5.7 及更早版本覆盖安装后，App 首次启动按脚本 sha256 自动替换旧看门狗；旧脚本只会尝试拉起、不会强杀新进程。
+- **构建/验证**：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**193 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；APK 1,631,887 B，sha256 `d7bf8331aa84487b66fc740bac549e46ad7adb065df5cdf4481e78a7b933611c`；公开证书 SHA-256 校验与旧公开包一致；aapt2 静态核对 `versionCode=2701`、`versionName=1.5.8`、各组件 `process=com.byd.ls`、application `process=com.byd.autovideo`。
+- **未装车说明**：本轮仅单测 + lint + aapt2 静态核对，不装车；实车使用需自行确认 ADB 授权与权限行为。
+- **产物**：`apk/lingshou-1.5.8.apk`；历史 `v1.5.7`、`v1.5.6.2`、`v1.5.4.46`、`v1.5.4.6`、`v1.5.3` 的 tag、Release 与 APK 保留。
+
 ## 1.5.7（versionCode 2700，2026-12-18）
 
 - **版本**：`versionCode 2700` / `versionName 1.5.7`；包名 `com.byd.ls`，独立公开 release 签名。公开 code 2700 保证已装 1.5.6.2 / 2699 及更早公开版可直接覆盖升级。

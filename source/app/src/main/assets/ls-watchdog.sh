@@ -23,8 +23,8 @@
 # 日志：/data/local/tmp/ls-watchdog.log    单例：/data/local/tmp/ls-watchdog.pid
 
 PKG=com.byd.ls
-MAIN_PROC=com.byd.autovideo
-# 主进程名 16 字符，/proc/<pid>/comm 会截断到 15；判活只能看 cmdline（全名+15 字符前缀都试）。
+MAIN_PROC=com.byd.ls
+# 运行主进程与包名一致；applicationInfo.processName 的白名单伪装见 AndroidManifest。
 APP_UID=$(dumpsys package "$PKG" 2>/dev/null | sed -n 's/.*userId=\([0-9][0-9]*\).*/\1/p' | head -n 1)
 # 1.5.4.44：/proc 根可覆盖，只为单测能喂假进程树；车机上永远是默认 /proc。
 PROC=${PROC:-/proc}
@@ -93,9 +93,8 @@ a11y_in_list() {
 }
 
 alive() {
-  # 主进程名 com.byd.autovideo 是 16 字符，Linux comm 会截断到 15，不能按 comm 判活；
-  # 这里按 /proc/<pid>/cmdline 完整匹配，排除 native 守护（comm=ls.guard），并用
-  # App UID 排除其它同 cmdline 的残留进程。pidof 同时试全名和 15 字符前缀。
+  # 运行主进程名与包名一致（com.byd.ls）；仍按 /proc/<pid>/cmdline 完整匹配，排除
+  # native 守护（comm=ls.guard），并用 App UID 排除其它同 cmdline 的残留进程。
   #
   # 1.5.7 CPU：loop 热路径用 CACHED_PID 做内建复核，零 fork；只有 PID 失效才走
   # pidof/扫描 /proc。FAST_CHECK 只有常驻 loop 会打开，单测保持原逐次判活语义。
@@ -126,8 +125,7 @@ alive() {
       fi
     fi
   fi
-  # pidof 全名在 16 字符时可能匹配不到（内核 comm 截断）；再试 15 字符前缀。
-  cand=$(pidof "$MAIN_PROC" 2>/dev/null) $(pidof "${MAIN_PROC%?}" 2>/dev/null)
+  cand=$(pidof "$MAIN_PROC" 2>/dev/null)
   if [ -z "$cand" ]; then
     # 裁剪版 toybox 没有 pidof 时，直接扫 /proc；只在没有候选时走这条慢路径。
     for d in "$PROC"/[0-9]*; do

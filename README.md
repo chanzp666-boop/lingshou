@@ -7,14 +7,15 @@ DiLink 4.0（Android 10）车机应用：主屏全屏手势 + 仪表屏自绘卡
 
 这是公开专用仓库，**历史 Release 只增不删**：
 
-- 公开包：`com.byd.ls` / `versionCode 2700` / `versionName 1.5.7`
+- 公开包：`com.byd.ls` / `versionCode 2701` / `versionName 1.5.8`
 - 公开版使用独立 release 证书签名
 
-> 首次安装直接安装 APK；已装 1.5.6.2 及更早公开版可直接升级到 1.5.7。
+> 首次安装直接安装 APK；已装 1.5.7 及更早公开版可直接升级到 1.5.8。
 
 ## 下载
 
-- `apk/lingshou-1.5.7.apk` — 1.5.7 公开版
+- `apk/lingshou-1.5.8.apk` — 1.5.8 公开版
+- `apk/lingshou-1.5.7.apk` — 1.5.7 历史版本（保留）
 - `apk/lingshou-1.5.6.2.apk` — 1.5.6.2 历史版本（保留）
 - `apk/lingshou-1.5.4.46.apk` — 1.5.4.46 历史版本（保留）
 - `apk/lingshou-1.5.4.6.apk` — 1.5.4.6 历史版本（保留）
@@ -25,10 +26,18 @@ DiLink 4.0（Android 10）车机应用：主屏全屏手势 + 仪表屏自绘卡
 | 项 | 值 |
 |---|---|
 | 包名 | `com.byd.ls` |
-| versionCode / versionName | `2700` / `1.5.7` |
-| 大小 | 1,631,971 B |
-| SHA-256 | `171e169baf6f3d2973ab08b8bc2f350765b512a06c098823e87df85fd339b22d` |
+| versionCode / versionName | `2701` / `1.5.8` |
+| 大小 | 1,631,887 B |
+| SHA-256 | `d7bf8331aa84487b66fc740bac549e46ad7adb065df5cdf4481e78a7b933611c` |
 | 签名 | 独立公开 release 证书，证书 SHA-256 `3920e540903d9be162d43c534c5cb8d0fc7c611c07d5036fd6e0176661780843` |
+
+## 1.5.8 进程身份优化
+
+- 运行主进程名回到 `com.byd.ls`，与包名一致；`<application android:process="com.byd.autovideo">` 保留为 `applicationInfo.processName`，只用于 quickboot `AccOffWhite` 白名单匹配。
+- 所有组件（界面、仪表卡片、通知监听、手势、无障碍、开机/重启/心跳/本地广播、JobService）显式 `android:process="com.byd.ls"`，`:guard` 仍是 `com.byd.ls:guard`。
+- 看门狗、native 守护、adblib 判活、helper `--navwatch` 统一按 `com.byd.ls` 识别；不再依赖 16 字符进程名的 comm 截断兼容。
+- 从 1.5.7 及更早版本升级：App 首次启动会按脚本 sha256 自动换掉旧看门狗，无需手动清理。
+- 构建验证：JDK 17，`testReleaseUnitTest assembleRelease` **BUILD SUCCESSFUL**；**193 tests / 0 failures / 0 errors / 2 skipped**；`lintDebug` 通过；APK `versionCode=2701`、`versionName=1.5.8`；公开证书 SHA-256 与旧公开包一致；本轮仅静态核对不装车。
 
 ## 1.5.7 性能与稳定性优化
 

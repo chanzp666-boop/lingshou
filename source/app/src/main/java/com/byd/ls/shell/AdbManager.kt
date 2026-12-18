@@ -289,14 +289,12 @@ object AdbManager {
 
     /**
      * 只认主进程：native 守护 comm=ls.guard、:guard comm=com.byd.ls:guard。
-     * 主进程名 com.byd.autovideo 是 16 字符，Linux comm 会截断到 15 字符，
-     * 不能再用 comm 判断；这里按 cmdline 完整匹配 + App UID 精确判活。
+     * 运行主进程名与包名一致（com.byd.ls），这里仍按 cmdline 完整匹配 + App UID 精确判活。
      */
     private suspend fun mainPids(ctx: Context): List<String> {
         val main = com.byd.ls.ProcessIdentity.MAIN_PROC
         val uid = android.os.Process.myUid()
-        // 主进程名 16 字符，pidof 全名可能匹配不到（comm 截断到 15）；全名和 15 字符前缀都试。
-        val cmd = "for p in \$(pidof $main 2>/dev/null) \$(pidof ${main.dropLast(1)} 2>/dev/null); do " +
+        val cmd = "for p in \$(pidof $main 2>/dev/null); do " +
             "c=\"\"; IFS= read -r -d \"\" c < /proc/\$p/cmdline 2>/dev/null || c=\"\"; " +
             "[ \"\$c\" = \"$main\" ] || continue; " +
             "[ \"\$(cat /proc/\$p/comm 2>/dev/null)\" = \"ls.guard\" ] && continue; " +

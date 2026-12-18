@@ -3,13 +3,13 @@
 | 项 | 值 |
 |---|---|
 | 分发类型 | 公开版 |
-| 版本 | 1.5.7 |
-| versionCode | 2700 |
+| 版本 | 1.5.8 |
+| versionCode | 2701 |
 | 包名 | `com.byd.ls` |
-| 主进程名 | `com.byd.autovideo`（`android:process`，仅进程名伪装；包名保持 `com.byd.ls`） |
-| APK | `apk/lingshou-1.5.7.apk` |
-| APK 大小 | 1,631,971 B |
-| APK SHA256 | `171e169baf6f3d2973ab08b8bc2f350765b512a06c098823e87df85fd339b22d` |
+| 主进程名 | 运行时 `com.byd.ls`（与包名一致）；`applicationInfo.processName=com.byd.autovideo` 仅用于 quickboot `AccOffWhite` 白名单匹配 |
+| APK | `apk/lingshou-1.5.8.apk` |
+| APK 大小 | 1,631,887 B |
+| APK SHA256 | `d7bf8331aa84487b66fc740bac549e46ad7adb065df5cdf4481e78a7b933611c` |
 | 签名 | 独立 release 证书，证书 SHA-256 `3920e540903d9be162d43c534c5cb8d0fc7c611c07d5036fd6e0176661780843` |
 | 权限 | 保留 `WAKE_LOCK`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`；`LocalActionReceiver` 不导出，`RestartReceiver` 只接收 `com.byd.ls.action.RESTART` |
 | ADB 授权 | 用户点「一键获取ADB」走 `connectForAuthorization`（`abortOnUnauthorised=false`）；自动授权关闭 |
@@ -28,4 +28,4 @@
 | 旧版本 | 历史 tag、Release、旧 APK 只增不删；仓库保留 `1.5.4.46`、`1.5.4.6`、`1.5.3` |
 | 许可 | PolyForm Noncommercial License 1.0.0（仅限非商业使用；商业使用需另行授权） |
 
-公开版固定包名 `com.byd.ls`，使用独立 release 签名。首次安装直接安装 APK；已装 1.5.6.2 及更早公开版可直接升级到 1.5.7。
+公开版固定包名 `com.byd.ls`，使用独立 release 签名。首次安装直接安装 APK；已装 1.5.7 及更早公开版可直接升级到 1.5.8。
